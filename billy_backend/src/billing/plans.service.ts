@@ -127,6 +127,9 @@ export function sanitizePlan(input: ChargePlanDef): ChargePlanDef {
       if (numOrUndef(i.rate) !== undefined) out.rate = numOrUndef(i.rate);
       if (numOrUndef(i.amount) !== undefined) out.amount = numOrUndef(i.amount);
       if (i.perUnit) out.perUnit = Object.fromEntries(Object.entries(i.perUnit).map(([k, v]) => [String(k), Number(v) || 0]));
+      if (i.perUnitQty && Object.keys(i.perUnitQty).length) {
+        out.perUnitQty = Object.fromEntries(Object.entries(i.perUnitQty).map(([k, v]) => [String(k), Number(v)]));
+      }
       if (i.attr) out.attr = 'baseCost';
       if (i.directKey) out.directKey = String(i.directKey).slice(0, 40);
       if (i.scope) {

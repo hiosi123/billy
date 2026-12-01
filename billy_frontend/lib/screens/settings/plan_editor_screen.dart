@@ -432,7 +432,10 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
             onSelectionChanged: (s) => _changed(() => plan.roundingMode = s.first),
           ),
           const SizedBox(height: BillySpace.xs),
-          Text(plan.roundingMode == 'item' ? '명세서 줄 금액의 합 = 소계' : '반올림 전 값으로 소계를 낸 뒤 반올림(예전 계산과 같음)',
+          Text(
+              plan.roundingMode == 'item'
+                  ? '명세서 줄 금액의 합 = 소계'
+                  : '줄은 원 단위로 보여 주고, 소계·합계·납부 금액만 줄의 합에서 끝자리를 버림(예전 계산과 같음)',
               style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
           const SizedBox(height: BillySpace.lg),
           Text('청구할 호실', style: BillyText.captionStrong),
@@ -471,7 +474,9 @@ String itemSummary(PlanItem i, PlanDef plan) {
     ChargeMethod.unitPrice => '${i.utility == 'water' ? '수도' : '전기'} 사용량 × 단가(${_inputName(i.cost?.input)} ÷ ${_inputName(i.usageInput)})',
     ChargeMethod.remainder =>
       '${_inputName(i.cost?.input)}에서 사용분을 뺀 나머지 · ${switch (i.split) { 'usage' => '사용량', 'equal' => '똑같이', _ => '면적' }}으로',
-    ChargeMethod.fixedPerUnit => '호실마다 ${wonText(i.amount ?? 0)}${i.perUnit.isNotEmpty ? ' (호실별 ${i.perUnit.length}곳 다름)' : ''}',
+    ChargeMethod.fixedPerUnit => i.perUnitQty.isNotEmpty
+        ? '1대당 ${wonText(i.amount ?? 0)} × 호실별 대수'
+        : '호실마다 ${wonText(i.amount ?? 0)}${i.perUnit.isNotEmpty ? ' (호실별 ${i.perUnit.length}곳 다름)' : ''}',
     ChargeMethod.percentOf =>
       '${i.refs.map((r) => plan.items.where((x) => x.code == r).map((x) => x.label).firstOrNull ?? r).join(' + ')}의 ${num2((i.rate ?? 0) * 100)}%',
     ChargeMethod.unitAttr => '호실에 정해 둔 고정 금액',
@@ -541,6 +546,8 @@ class _ItemEditorState extends State<_ItemEditor> {
   late final _amount = TextEditingController(text: _fmt(it.cost?.amount ?? it.amount));
   late final _rate = TextEditingController(text: it.rate == null ? '' : num2(it.rate! * 100));
   late final Map<int, TextEditingController> _perUnit = {};
+  late final Map<int, TextEditingController> _perUnitQty = {};
+  late bool _byQty = it.perUnitQty.isNotEmpty;
   late bool _monthly = it.cost?.input != null && (it.method == ChargeMethod.areaSplit || it.method == ChargeMethod.equalSplit);
 
   static String _fmt(double? v) => v == null || v == 0 ? '' : v.toStringAsFixed(v % 1 == 0 ? 0 : 2);
@@ -552,7 +559,7 @@ class _ItemEditorState extends State<_ItemEditor> {
     _label.dispose();
     _amount.dispose();
     _rate.dispose();
-    for (final c in _perUnit.values) {
+    for (final c in [..._perUnit.values, ..._perUnitQty.values]) {
       c.dispose();
     }
     super.dispose();
@@ -567,6 +574,13 @@ class _ItemEditorState extends State<_ItemEditor> {
   double? _rateNum() {
     final t = _rate.text.replaceAll('%', '').replaceAll(',', '.').trim();
     return t.isEmpty ? null : double.tryParse(t);
+  }
+
+  /// 대수: 0 이상 정수(빈칸 = null).
+  int? _qty(TextEditingController? c) {
+    final t = (c?.text ?? '').replaceAll('대', '').trim();
+    final n = int.tryParse(t);
+    return n == null || n < 0 || n > 999 ? null : n;
   }
 
   /// 칸에 뭔가 있는데 숫자가 아님 — 예전엔 조용히 0 이 됐다('15,000원' 은 이제 읽는다).
@@ -618,6 +632,10 @@ class _ItemEditorState extends State<_ItemEditor> {
       showSnack(context, '금액은 숫자로 넣어 주세요(예: 30000)', error: true);
       return;
     }
+    if (_byQty && _perUnitQty.values.any((c) => c.text.trim().isNotEmpty && _qty(c) == null)) {
+      showSnack(context, '대수는 0 이상 정수로 넣어 주세요(예: 2)', error: true);
+      return;
+    }
     it.label = _label.text.trim();
     switch (it.method) {
       case ChargeMethod.areaSplit:
@@ -631,7 +649,13 @@ class _ItemEditorState extends State<_ItemEditor> {
         }
       case ChargeMethod.fixedPerUnit:
         it.amount = _num(_amount) ?? 0;
-        it.perUnit = {for (final e in _perUnit.entries) if (_num(e.value) != null) '${e.key}': _num(e.value)!};
+        // 대수로 받으면 호실별 금액은 쓰지 않는다(금액이 있으면 대수보다 먼저라 헷갈렸다)
+        it.perUnit = _byQty ? {} : {for (final e in _perUnit.entries) if (_num(e.value) != null) '${e.key}': _num(e.value)!};
+        // 대수로 받기: 칸을 비운 호실은 1대로 적어 둔다(어느 호실이 몇 대인지 저장된 값만 봐도 알게)
+        final units = context.read<AppProvider>().units;
+        it.perUnitQty = _byQty
+            ? {for (final u in units) '${u.unitNumber}': _perUnitQty[u.unitNumber] == null ? (it.perUnitQty['${u.unitNumber}'] ?? 1) : (_qty(_perUnitQty[u.unitNumber]) ?? 1)}
+            : {};
         it.cost = null;
       case ChargeMethod.percentOf:
         final r = _rateNum();
@@ -672,7 +696,10 @@ class _ItemEditorState extends State<_ItemEditor> {
       it.cost = null;
       it.amount = null;
     }
-    if (it.method != ChargeMethod.fixedPerUnit) it.perUnit = {};
+    if (it.method != ChargeMethod.fixedPerUnit) {
+      it.perUnit = {};
+      it.perUnitQty = {};
+    }
     Navigator.pop(context, (it, false));
   }
 
@@ -849,7 +876,29 @@ class _ItemEditorState extends State<_ItemEditor> {
         ];
       case ChargeMethod.fixedPerUnit:
         return [
-          TextField(controller: _amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '호실마다 금액', suffixText: '원')),
+          TextField(
+              controller: _amount,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: _byQty ? '1대당 금액' : '호실마다 금액', suffixText: '원')),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('호실별 대수로 받기', style: BillyText.bodyStrong),
+            subtitle: Text(keepAll('금액 = 1대당 금액 × 대수. 명세서에 \'TV 수신료(2대)\'처럼 보입니다.'), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+            value: _byQty,
+            onChanged: (v) => setState(() => _byQty = v),
+          ),
+          if (_byQty)
+            for (final u in units)
+              Padding(
+                padding: const EdgeInsets.only(bottom: BillySpace.sm),
+                child: TextField(
+                  controller: _perUnitQty.putIfAbsent(u.unitNumber, () => TextEditingController(text: '${it.perUnitQty['${u.unitNumber}'] ?? 1}')),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
+                  decoration: InputDecoration(labelText: u.title, suffixText: '대', helperText: u == units.first ? '0 이면 그 호실은 안 냄' : null),
+                ),
+              ),
+          if (!_byQty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text('호실별로 다르게', style: BillyText.bodyStrong),

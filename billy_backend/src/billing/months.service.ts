@@ -353,7 +353,9 @@ export class MonthsService {
       paidAmount: num(r.paid_amount),
       paidAt: r.paid_on,
       memo: r.memo,
-      plan: r.plan_snapshot ? { preset: r.plan_snapshot.preset ?? null, groups: r.plan_snapshot.groups } : null,
+      plan: r.plan_snapshot
+        ? { preset: r.plan_snapshot.preset ?? null, groups: r.plan_snapshot.groups, roundingMode: (r.plan_snapshot.roundingMode ?? 'end') as 'end' | 'item' }
+        : null,
     }));
   }
 

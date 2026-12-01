@@ -50,6 +50,10 @@ export function validatePlan(plan: ChargePlanDef): void {
         if (!Number.isFinite(item.rate)) throw new PlanError(`${name}: 요율을 입력해주세요`);
         break;
       case 'FIXED_PER_UNIT':
+        for (const [no, q] of Object.entries(item.perUnitQty ?? {})) {
+          if (!Number.isInteger(q) || q < 0 || q > 999) throw new PlanError(`${name}: ${no}호 대수는 0~999 사이 정수여야 합니다`);
+        }
+        break;
       case 'UNIT_ATTR':
       case 'DIRECT':
         break;
@@ -108,6 +112,7 @@ export function computePlan(plan: ChargePlanDef, input: EngineInput): EngineResu
   const raw = new Map<string, Map<number, number>>(); // 항목 → 호실 → 반올림 전 값
   const rates = new Map<string, number>(); // UNIT_PRICE 단가
   const pools = new Map<string, number | null>();
+  const qtys = new Map<string, Map<number, number>>(); // 항목 → 호실 → 대수(perUnitQty 로 낸 줄)
 
   /** 면적 분모: 범위 안의 모든 호실(이번 달 청구 여부와 무관 — 기존 총면적과 같다). */
   const totalArea = (item: ChargeItem) =>
@@ -194,13 +199,27 @@ export function computePlan(plan: ChargePlanDef, input: EngineInput): EngineResu
         splitEqual(item, pool, vals);
         break;
       }
-      case 'FIXED_PER_UNIT':
+      case 'FIXED_PER_UNIT': {
+        // 호실별 금액(perUnit)이 먼저, 없으면 1대당 금액 × 호실별 대수(perUnitQty, 없는 호실은 1대)
+        const q = new Map<number, number>();
         for (const uid of billed) {
           const n = unitNo(uid);
-          if (inScope(item, n)) vals.set(uid, item.perUnit?.[String(n)] ?? item.amount ?? 0);
+          if (!inScope(item, n)) continue;
+          const own = item.perUnit?.[String(n)];
+          if (own !== undefined) {
+            vals.set(uid, own);
+          } else if (item.perUnitQty) {
+            const count = item.perUnitQty[String(n)] ?? 1;
+            q.set(uid, count);
+            vals.set(uid, (item.amount ?? 0) * count);
+          } else {
+            vals.set(uid, item.amount ?? 0);
+          }
         }
+        if (q.size) qtys.set(item.code, q);
         pools.set(item.code, null);
         break;
+      }
       case 'PERCENT_OF':
         for (const uid of billed) {
           if (!inScope(item, unitNo(uid))) continue;
@@ -233,9 +252,11 @@ export function computePlan(plan: ChargePlanDef, input: EngineInput): EngineResu
     for (const item of plan.items) {
       const v = raw.get(item.code)!.get(uid);
       if (v === undefined) continue;
+      const qty = qtys.get(item.code)?.get(uid);
       lines.push({
         code: item.code,
-        label: item.label,
+        label: qty === undefined ? item.label : `${item.label}(${qty}대)`,
+        ...(qty === undefined ? {} : { qty }),
         group: item.group,
         raw: v,
         amount: Math.round(v),

@@ -55,6 +55,8 @@ class PlanItem {
   double? rate;
   double? amount;
   Map<String, double> perUnit;
+  /// 호실별 대수(호수 → 대수). 있으면 금액 = amount(1대당) × 대수, 없는 호실은 1대.
+  Map<String, int> perUnitQty;
   String? directKey;
   List<int> scopeOnly;
   List<int> scopeExclude;
@@ -77,6 +79,7 @@ class PlanItem {
     this.rate,
     this.amount,
     Map<String, double>? perUnit,
+    Map<String, int>? perUnitQty,
     this.directKey,
     List<int>? scopeOnly,
     List<int>? scopeExclude,
@@ -85,6 +88,7 @@ class PlanItem {
     this.baseCostAttr = false,
   })  : refs = refs ?? [],
         perUnit = perUnit ?? {},
+        perUnitQty = perUnitQty ?? {},
         scopeOnly = scopeOnly ?? [],
         scopeExclude = scopeExclude ?? [];
 
@@ -105,6 +109,7 @@ class PlanItem {
       rate: toDoubleSafe(j['rate']),
       amount: toDoubleSafe(j['amount']),
       perUnit: j['perUnit'] is Map ? {for (final e in (j['perUnit'] as Map).entries) e.key.toString(): toDouble(e.value)} : null,
+      perUnitQty: j['perUnitQty'] is Map ? {for (final e in (j['perUnitQty'] as Map).entries) e.key.toString(): toInt(e.value)} : null,
       directKey: j['directKey']?.toString(),
       scopeOnly: (scope['only'] as List?)?.map((e) => toInt(e)).toList(),
       scopeExclude: (scope['exclude'] as List?)?.map((e) => toInt(e)).toList(),
@@ -129,6 +134,7 @@ class PlanItem {
         if (rate != null) 'rate': rate,
         if (amount != null) 'amount': amount,
         if (perUnit.isNotEmpty) 'perUnit': perUnit,
+        if (perUnitQty.isNotEmpty) 'perUnitQty': perUnitQty,
         if (method == ChargeMethod.unitAttr) 'attr': 'baseCost',
         if (directKey != null) 'directKey': directKey,
         if (scopeOnly.isNotEmpty || scopeExclude.isNotEmpty)

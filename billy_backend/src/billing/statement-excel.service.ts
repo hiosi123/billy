@@ -39,15 +39,16 @@ export class StatementExcelService {
     if (statements.length === 0) throw new NotFoundException('확정된 명세서가 없습니다. 먼저 확정해주세요');
     const settings = await this.settings.get(buildingId);
     const legacy = statements.every((s) => isLegacyCompatible(s.lines, s.groups));
+    const unit = settings.truncateUnit ?? 10;
     const { buffer } = legacy
       ? await this.excel.renderLegacyTemplate(
-          statements.map((s) => toLegacyRow(s, settings.lateFeeRate ?? 0.02)),
+          statements.map((s) => toLegacyRow(s, settings.lateFeeRate ?? 0.02, unit)),
           {
             managerTitle: settings.managerTitle ?? '',
             payPlace: settings.payPlace ?? '',
             notice: settings.notice ?? '',
             meterDay: settings.meterDay ?? 15,
-            truncateUnit: settings.truncateUnit ?? 10,
+            truncateUnit: unit,
             defaultNotice: LEGACY_STATEMENT_SETTINGS.notice,
           },
         )
@@ -99,9 +100,11 @@ export class StatementExcelService {
       const h = ws.addRow(['구분', '항목', '금액(원)']);
       h.font = { bold: true };
       h.eachCell((c) => (c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF3FB' } }));
+      // 줄은 원 단위(묶음 줄의 합 = 그 묶음 원 단위 합계), 소계·합계는 예전 그대로 끝자리 단위 아래를 버린 값
+      const won = wonLines(st.lines as EngineLine[], st.groups as EngineGroupTotal[], st.plan?.roundingMode);
       for (const g of st.groups as EngineGroupTotal[]) {
         const lines = (st.lines as EngineLine[]).filter((l) => l.group === g.group && !l.hidden);
-        lines.forEach((l, i) => ws.addRow([i === 0 ? g.label : '', l.label, money(l.amount)]));
+        lines.forEach((l, i) => ws.addRow([i === 0 ? g.label : '', l.label, won.get(l.code) ?? l.amount]));
         const sub = ws.addRow(['', `${g.label} 소계`, money(g.amount)]);
         sub.font = { bold: true };
       }
@@ -137,51 +140,134 @@ export function isLegacyCompatible(lines: EngineLine[], groups: EngineGroupTotal
   return g.has('fee') && g.has('electricity') && g.has('water');
 }
 
-/** 확정 명세서 → 기존 양식 값. 계산 식은 기존 엑셀(excel.service makeBillExcel)과 같다. */
-export function toLegacyRow(st: StatementView, lateRate: number): LegacySheetRow {
+/**
+ * 원 단위 줄 값 — 각 줄은 자기 금액(raw)의 내림이나 올림이고, 줄의 합은 정확히 target 이 되게 끝전 1원을
+ * 소수점 아래가 큰 줄부터 붙인다(최대 잉여 방식).
+ */
+export function apportionWon(raws: number[], target: number): number[] {
+  const out = raws.map((r) => Math.floor(r));
+  let rest = target - out.reduce((s, v) => s + v, 0);
+  const order = raws.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (let k = 0; rest > 0 && k < order.length; k++, rest--) out[order[k].i]++;
+  for (let k = order.length - 1; rest < 0 && k >= 0; k--, rest++) out[order[k].i]--;
+  return out;
+}
+
+/**
+ * 명세서에 찍는 줄 금액(원 단위). 사장님 결정(2026-12-01): 소계·합계·납부 금액은 예전 그대로 두고, 줄만 10원 아래를
+ * 버리지 않고 원 단위로 보여 준다 — 묶음마다 줄의 합 = 그 묶음 원 단위 합계(group.amount)라서, 줄을 더해 10원 아래를
+ * 버리면 소계와 똑같다. item 모드는 저장된 금액이 곧 청구 금액이라 그대로. 숨긴 줄도 합에는 들어간다.
+ */
+export function wonLines(lines: EngineLine[], groups: EngineGroupTotal[], mode?: string, targets: Record<string, { codes: string[]; target: number }> = {}): Map<string, number> {
+  const out = new Map<string, number>();
+  if (mode === 'item') {
+    for (const l of lines) out.set(l.code, l.amount);
+    return out;
+  }
+  const sets = [
+    ...Object.values(targets),
+    ...groups
+      .filter((g) => !targets[g.group])
+      .map((g) => ({ codes: lines.filter((l) => l.group === g.group).map((l) => l.code), target: g.amount })),
+  ];
+  for (const { codes, target } of sets) {
+    const ls = codes.map((c) => lines.find((l) => l.code === c)).filter((l): l is EngineLine => !!l);
+    apportionWon(ls.map((l) => l.raw), target).forEach((v, i) => out.set(ls[i].code, v));
+  }
+  return out;
+}
+
+/**
+ * 확정 명세서 → 기존 양식 값.
+ * - values(소계·총계·납기 내/후 금액·연체료): 예전 식 그대로 — 끝자리 단위 아래를 버려 찍는다. 금액은 한 칸도 안 바뀐다.
+ * - exactValues(줄): 원 단위(wonLines). 관리비 7줄의 합 = 반올림 전 7항목 합의 원 단위(예전 소계가 버린 자리까지),
+ *   전기·수도 줄의 합 = 그 묶음 원 단위 합계. 줄을 더해 10원 아래를 버리면 소계와 같다.
+ * - TV 수신료 줄을 보여 준다(양식에 칸이 없어 전기 소계에만 숨어 있었다).
+ * item 모드(줄마다 잘라 더함)는 저장된 금액·합이 곧 명세서 값이라 그대로 쓰고 연체료만 따로 자른다.
+ */
+export function toLegacyRow(st: StatementView, lateRate: number, unit = 10): LegacySheetRow {
   const lines = st.lines as EngineLine[];
+  const groups = st.groups as EngineGroupTotal[];
   const raw = (c: string) => lines.find((l) => l.code === c)?.raw ?? 0;
   const amount = (c: string) => lines.find((l) => l.code === c)?.amount ?? 0;
-  const group = (g: string) => (st.groups as EngineGroupTotal[]).find((x) => x.group === g)!;
-  const fee = LEGACY_FEE_CODES.map(raw);
-  const totalFeeWI = fee[0] + fee[1] + fee[2] + fee[3] + fee[4] + fee[5] + fee[6];
-  const totalFee = group('fee').raw;
-  const lateFee = totalFee * lateRate;
-  const eTotal = group('electricity').amount;
-  const wTotal = group('water').amount;
-  const totalCost = Math.round(group('electricity').raw + group('water').raw);
-  const eLate = eTotal * lateRate;
-  const wLate = wTotal * lateRate;
-  return {
-    name: st.unitName,
-    area: st.area,
-    chargeMonth: st.chargeMonth,
-    values: {
-      GeneralManagementFee: fee[0],
-      PublicInspectionFee: fee[1],
-      FireManagementFee: fee[2],
-      ElevatorMaintenanceFee: fee[3],
-      SepticTankManagementFee: fee[4],
-      ElectricalManagementFee: fee[5],
-      ParkingManagementFee: fee[6],
-      totalFeeWI,
-      fireInsuranceFee: raw('fire_insurance'),
+  const group = (g: string) => groups.find((x) => x.group === g)!;
+  const tv = lines.find((l) => l.code === 'tv' && !l.hidden);
+  const item = st.plan?.roundingMode === 'item';
+
+  let values: Record<string, number>;
+  if (item) {
+    const cut = (v: number) => Math.floor(v / unit) * unit;
+    const totalFee = group('fee').amount;
+    const eTotal = group('electricity').amount;
+    const wTotal = group('water').amount;
+    const eLate = cut(eTotal * lateRate);
+    const wLate = cut(wTotal * lateRate);
+    const lateFee = cut(totalFee * lateRate);
+    values = {
+      totalFeeWI: LEGACY_FEE_CODES.reduce((s, c) => s + amount(c), 0),
       totalFee,
       lateFee,
       totalLateFee: totalFee + lateFee,
-      ElectricityCost: amount('elec_usage'),
-      ElectricityCostCommon: amount('elec_common'),
-      ElectricityCostTax: amount('elec_vat'),
-      ElectricityCostFund: amount('elec_fund'),
       ElectricityCostTotal: eTotal,
-      WaterCostSupply: amount('water_supply'),
-      WaterCostSewer: amount('water_sewer'),
-      WaterCostCommon: amount('water_common'),
+      WaterCostTotal: wTotal,
+      TotalCost: eTotal + wTotal,
+      ElectricityLateCost: eLate,
+      WaterLateCost: wLate,
+      TotalLateCost: eTotal + wTotal + eLate + wLate,
+    };
+  } else {
+    // 예전 식 그대로(excel.service makeBillExcel 과 같다)
+    const totalFeeWI = LEGACY_FEE_CODES.reduce((s, c) => s + raw(c), 0);
+    const totalFee = group('fee').raw;
+    const lateFee = totalFee * lateRate;
+    const eTotal = group('electricity').amount;
+    const wTotal = group('water').amount;
+    const totalCost = Math.round(group('electricity').raw + group('water').raw);
+    const eLate = eTotal * lateRate;
+    const wLate = wTotal * lateRate;
+    values = {
+      totalFeeWI,
+      totalFee,
+      lateFee,
+      totalLateFee: totalFee + lateFee,
+      ElectricityCostTotal: eTotal,
       WaterCostTotal: wTotal,
       TotalCost: totalCost,
       ElectricityLateCost: eLate,
       WaterLateCost: wLate,
       TotalLateCost: eLate + wLate + totalCost,
+    };
+  }
+
+  // 관리비 7줄은 예전 소계(반올림 전 7항목 합의 10원 아래 버림)와 맞게 '반올림 전 합의 원 단위 내림'에 맞춘다
+  const fee7 = { codes: LEGACY_FEE_CODES, target: Math.floor(LEGACY_FEE_CODES.reduce((s, c) => s + raw(c), 0)) };
+  const won = wonLines(lines, groups, st.plan?.roundingMode, {
+    fee: fee7,
+    fire: { codes: ['fire_insurance'], target: Math.round(raw('fire_insurance')) },
+  });
+  const w = (c: string) => won.get(c) ?? amount(c);
+  return {
+    name: st.unitName,
+    area: st.area,
+    chargeMonth: st.chargeMonth,
+    extraElectricityLine: tv ? { label: tv.label, amount: w('tv') } : undefined,
+    values,
+    exactValues: {
+      GeneralManagementFee: w('general'),
+      PublicInspectionFee: w('inspection'),
+      FireManagementFee: w('fire_mgmt'),
+      ElevatorMaintenanceFee: w('elevator'),
+      SepticTankManagementFee: w('septic'),
+      ElectricalManagementFee: w('elec_mgmt'),
+      ParkingManagementFee: w('parking'),
+      fireInsuranceFee: w('fire_insurance'),
+      ElectricityCost: w('elec_usage'),
+      ElectricityCostCommon: w('elec_common'),
+      ElectricityCostTax: w('elec_vat'),
+      ElectricityCostFund: w('elec_fund'),
+      WaterCostSupply: w('water_supply'),
+      WaterCostSewer: w('water_sewer'),
+      WaterCostCommon: w('water_common'),
     },
   };
 }

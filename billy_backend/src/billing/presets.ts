@@ -75,6 +75,7 @@ export function legacyV1Plan(fees?: Partial<LegacyFeeAmounts>): ChargePlanDef {
   const f = (k: keyof LegacyFeeAmounts) => fees?.[k] ?? 0;
   return {
     preset: 'legacy-v1',
+    // 명세서: 소계·합계·납부 금액은 예전 그대로(다 더한 뒤 10원 절삭), 줄만 원 단위로 보여 준다(사장님 결정 2026-12-01, statement-excel wonLines).
     roundingMode: 'end',
     billedUnits: 'with_meters',
     groups: [

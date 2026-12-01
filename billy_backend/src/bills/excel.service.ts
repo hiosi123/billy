@@ -5,6 +5,7 @@ import { RoomsService } from '../rooms/rooms.service';
 import { BuildingFeesService } from '../building-fees/building-fees.service';
 import { ExcelBillDto } from './dto/excel-bill.dto';
 import { formatKoreanMoney } from './bill-calc';
+import { LEGACY_TV_FEE } from '../billing/legacy-calc';
 
 /** 양식에 박혀 있던 문구를 대신할 값(명세서 설정). 기존 값이면 출력이 예전과 똑같다. */
 export interface TemplateText {
@@ -31,10 +32,21 @@ export interface LegacySheetRow {
   area: number;
   chargeMonth?: string;
   values: Record<string, number>;
+  /** 원 단위로 그대로 찍는 칸(명세서 줄 — statement-excel wonLines). values 의 같은 키보다 앞선다. 소계·합계는 values(끝자리 버림). */
+  exactValues?: Record<string, number>;
+  /**
+   * 전기 소계에 들어가지만 양식에 칸이 없는 줄(TV 수신료). 있으면 전력기금 아래에 한 줄 끼워 보여 준다 —
+   * 없던 때는 전기 소계가 보이는 줄의 합보다 2,500원 커서 입점주 문의가 왔다(2026-12).
+   */
+  extraElectricityLine?: { label: string; amount: number };
 }
 
 const TEMPLATE_PATH = path.join(process.cwd(), 'excel', 'bill.xlsx');
 const TEMPLATE_SHEET = 'bill';
+/** 양식 왼쪽 고지서 칸의 마지막 열(K). 끼우는 줄은 이 칸에만 넣는다 — 가운데 검침·오른쪽 통지서는 줄 모양 그대로. */
+const LEFT_LAST_COL = 11;
+/** 끼우는 줄의 자리: 이 값이 든 칸(전력기금 금액)의 바로 아래 줄. */
+const INSERT_AFTER_PLACEHOLDER = '(ElectricityCostFund)';
 
 @Injectable()
 export class ExcelService {
@@ -103,6 +115,8 @@ export class ExcelService {
         name: room.roomName,
         area: room.roomSpace,
         chargeMonth: bill.ChargeMonth,
+        // 기존 계산(legacyCalculate)은 전기 소계에 TV 수신료를 늘 더한다
+        extraElectricityLine: { label: 'TV 수신료', amount: LEGACY_TV_FEE },
         values: {
           ElectricityCost: bill.ElectricityCost ?? 0,
           ElectricityCostCommon: bill.ElectricityCostCommon ?? 0,
@@ -161,7 +175,10 @@ export class ExcelService {
     for (const row of rows) {
       const replacements = this.buildReplacements(row, text);
       const sheetName = this.uniqueSheetName(wb, row.name, usedNames);
-      this.cloneSheet(wb, template, sheetName, replacements, text);
+      const extra = row.extraElectricityLine
+        ? { label: row.extraElectricityLine.label, value: this.money(row.extraElectricityLine.amount, 1) }
+        : undefined;
+      this.cloneSheet(wb, template, sheetName, replacements, text, extra);
     }
 
     // 템플릿 시트는 결과물에서 제거 (placeholder 노출 방지)
@@ -207,8 +224,7 @@ export class ExcelService {
     const llYear = String(lastlast.getFullYear());
     const llMonth = pad(lastlast.getMonth() + 1);
 
-    const unit = text.truncateUnit || 10;
-    const m = (v: number) => (unit === 10 ? formatKoreanMoney(v) : Math.trunc(Math.floor(v / unit) * unit).toLocaleString('en-US'));
+    const m = (v: number) => this.money(v, text.truncateUnit);
     const out: Record<string, string> = {
       '(year)': year,
       '(month)': month,
@@ -224,16 +240,28 @@ export class ExcelService {
       '(area)': row.area.toFixed(2),
     };
     for (const [k, v] of Object.entries(row.values)) out[`(${k})`] = m(v);
+    for (const [k, v] of Object.entries(row.exactValues ?? {})) out[`(${k})`] = this.money(v, 1);
     return out;
   }
 
-  /** 템플릿 시트를 새 시트로 복제(값/스타일/병합/크기)하며 placeholder 치환. */
+  /** 금액 → 끝자리 단위(기본 10원, 1 = 원 단위 반올림) 아래를 버린 천 단위 콤마 글자. */
+  private money(v: number, truncateUnit: number): string {
+    const unit = truncateUnit || 10;
+    if (unit === 1) return Math.round(v).toLocaleString('en-US');
+    return unit === 10 ? formatKoreanMoney(v) : Math.trunc(Math.floor(v / unit) * unit).toLocaleString('en-US');
+  }
+
+  /**
+   * 템플릿 시트를 새 시트로 복제(값/스타일/병합/크기)하며 placeholder 치환.
+   * extraLine 이 있으면 왼쪽 고지서 칸(A~K)의 전력기금 아래에 한 줄을 끼우고, 그 아래 왼쪽 칸만 한 줄씩 내린다.
+   */
   private cloneSheet(
     wb: ExcelJS.Workbook,
     template: ExcelJS.Worksheet,
     name: string,
     replacements: Record<string, string>,
     text: TemplateText,
+    extraLine?: { label: string; value: string },
   ): void {
     // 양식에 박혀 있던 문구 → 설정값(기존 값이면 그대로라 출력이 같다)
     const fixed: Record<string, string> = {
@@ -260,12 +288,16 @@ export class ExcelService {
       if (col.width) ws.getColumn(i + 1).width = col.width;
     });
 
+    // 끼울 줄 자리(0 = 안 끼움). 양식에서 전력기금 금액 칸을 찾아 그 아래 — 못 찾으면 예전처럼 그대로 낸다.
+    const anchor = extraLine ? this.findCell(template, INSERT_AFTER_PLACEHOLDER) : null;
+    const insertAt = anchor && anchor.col <= LEFT_LAST_COL ? anchor.row + 1 : 0;
+    const shift = (r: number, c: number) => (insertAt && c <= LEFT_LAST_COL && r >= insertAt ? r + 1 : r);
+
     // 행/셀 값 + 스타일
     template.eachRow({ includeEmpty: true }, (row, rowNumber) => {
-      const newRow = ws.getRow(rowNumber);
-      if (row.height) newRow.height = row.height;
+      if (row.height) ws.getRow(rowNumber).height = row.height;
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        const newCell = newRow.getCell(colNumber);
+        const newCell = ws.getCell(shift(rowNumber, colNumber), colNumber);
         let v: ExcelJS.CellValue = cell.value;
         if (useCustomNotice && typeof v === 'string' && v.startsWith('☞ 입점주')) v = text.notice;
         if (text.meterDay !== 15 || text.managerTitle !== LEGACY_TEMPLATE_TEXT.managerTitle || text.payPlace !== LEGACY_TEMPLATE_TEXT.payPlace) {
@@ -274,18 +306,52 @@ export class ExcelService {
         newCell.value = this.replaceValue(v, replacements);
         if (cell.style) newCell.style = JSON.parse(JSON.stringify(cell.style));
       });
-      newRow.commit();
     });
 
-    // 병합 셀
     const merges: string[] = (template.model as any)?.merges ?? [];
+    if (insertAt && extraLine && anchor) {
+      // 왼쪽 칸이 한 줄 길어진다 — 늘어난 맨 아래 줄 높이는 원래 맨 아래 줄과 같게
+      const lastRow = template.rowCount;
+      const lastHeight = template.getRow(lastRow).height;
+      if (lastHeight) ws.getRow(lastRow + 1).height = lastHeight;
+      // 새 줄 = 윗줄(전력기금)의 칸 모양 그대로, 이름은 B열 · 금액은 전력기금 금액과 같은 열
+      for (let c = 1; c <= LEFT_LAST_COL; c++) {
+        const style = template.getCell(insertAt - 1, c).style;
+        if (style) ws.getCell(insertAt, c).style = JSON.parse(JSON.stringify(style));
+      }
+      ws.getCell(insertAt, 2).value = extraLine.label;
+      ws.getCell(insertAt, anchor.col).value = extraLine.value;
+    }
+
+    // 병합 셀 — 왼쪽 칸 병합은 끼운 줄만큼 내리고(전기료 세로 제목 A26:A30 → A26:A31), 윗줄의 한 줄짜리 병합은 새 줄에도
+    const ranges: string[] = [];
     for (const range of merges) {
+      const m = parseRange(range);
+      if (!insertAt || !m || m.right > LEFT_LAST_COL) {
+        ranges.push(range);
+        continue;
+      }
+      ranges.push(toRange(shift(m.top, m.left), m.left, shift(m.bottom, m.right), m.right));
+      if (m.top === insertAt - 1 && m.bottom === insertAt - 1) ranges.push(toRange(insertAt, m.left, insertAt, m.right));
+    }
+    for (const range of ranges) {
       try {
         ws.mergeCells(range);
       } catch {
         /* 병합 충돌 무시 */
       }
     }
+  }
+
+  /** 시트에서 값이 text 인 첫 칸의 위치. */
+  private findCell(ws: ExcelJS.Worksheet, text: string): { row: number; col: number } | null {
+    let found: { row: number; col: number } | null = null;
+    ws.eachRow((row, r) => {
+      row.eachCell((cell, c) => {
+        if (!found && cell.value === text) found = { row: r, col: c };
+      });
+    });
+    return found;
   }
 
   /** 셀 값(문자열/리치텍스트) 내 placeholder 치환. */
@@ -318,4 +384,22 @@ export class ExcelService {
     used.add(name);
     return name;
   }
+}
+
+const colNumber = (letters: string) => [...letters].reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0);
+const colLetters = (n: number) => {
+  let s = '';
+  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+  return s;
+};
+
+/** 'A26:A30' → 위·왼·아래·오른(1부터). 모양이 다르면 null. */
+function parseRange(range: string): { top: number; left: number; bottom: number; right: number } | null {
+  const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range);
+  if (!m) return null;
+  return { top: Number(m[2]), left: colNumber(m[1]), bottom: Number(m[4]), right: colNumber(m[3]) };
+}
+
+function toRange(top: number, left: number, bottom: number, right: number): string {
+  return `${colLetters(left)}${top}:${colLetters(right)}${bottom}`;
 }

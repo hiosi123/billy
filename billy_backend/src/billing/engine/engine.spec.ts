@@ -1,34 +1,9 @@
 import { computePlan, PlanError, validatePlan } from './engine';
-import { EngineInput } from './types';
 import { legacyCalculate, LegacyBill, LegacyCalcInput, LegacyRoom } from '../legacy-calc';
-import { basicV1Plan, legacyV1Plan, LegacyFeeAmounts, requiredInputs } from '../presets';
+import { basicV1Plan, legacyV1Plan, requiredInputs } from '../presets';
 import { BUILDING_ROOMS, MONTHS } from '../testing/golden-2026';
-
-/** 기존 데이터(rooms 행·bills)를 엔진 입력으로 — 호실 = 같은 호수의 첫 행(면적·기본료), 계량기 = bill 순서. */
-function toEngineInput(rooms: LegacyRoom[], bills: LegacyBill[], c: LegacyCalcInput, baseCost: Record<number, number> = {}): EngineInput {
-  const unitIdByRoomNo = new Map<number, number>();
-  const units: EngineInput['units'] = [];
-  for (const r of rooms) {
-    if (unitIdByRoomNo.has(r.roomNumber)) continue;
-    unitIdByRoomNo.set(r.roomNumber, r.roomNumber);
-    units.push({ unitId: r.roomNumber, unitNumber: r.roomNumber, name: `${r.roomNumber}`, area: r.roomSpace, baseCost: baseCost[r.roomNumber] ?? 0 });
-  }
-  const roomNoById = new Map(rooms.map((r) => [r.roomId, r.roomNumber]));
-  const meters = bills
-    .filter((b) => roomNoById.has(b.roomId))
-    .map((b) => ({ unitId: roomNoById.get(b.roomId)!, electricity: b.electricityUsage, water: b.waterUsage }));
-  return {
-    units,
-    meters,
-    inputs: {
-      E_COST: c.electricityTotalCost,
-      E_USAGE: c.electricityTotalUsage,
-      W_TOTAL: c.waterTotalCost,
-      W_SUPPLY: c.waterSupplyCost,
-      W_SEWER: c.waterSewerCost,
-    },
-  };
-}
+import { GOLDEN_BASE_COST, GOLDEN_FEES, toEngineInput } from '../testing/engine-input';
+import { sanitizePlan } from '../plans.service';
 
 /** 엔진(legacy-v1) 결과와 정답지(legacyCalculate)의 모든 금액이 같은지 비교. 다르면 차이를 문자열로. */
 function diffAgainstOracle(rooms: LegacyRoom[], bills: LegacyBill[], c: LegacyCalcInput): string[] {
@@ -126,16 +101,8 @@ describe('엔진 legacy-v1 = 기존 계산(정답지)', () => {
   });
 
   it('관리비 묶음 = 기존 엑셀 식(금액 × (면적 ÷ 총면적), 7항목 + 화재보험료)', () => {
-    const fees: LegacyFeeAmounts = {
-      generalManagementFee: 1834920,
-      publicInspectionFee: 1160817,
-      fireManagementFee: 224000,
-      elevatorMaintenanceFee: 220000,
-      septicTankManagementFee: 236020,
-      electricalManagementFee: 259720,
-      parkingManagementFee: 382418,
-    };
-    const baseCost = { 101: 332850, 102: 237890, 103: 150000, 201: 105920, 301: 193800, 401: 9740, 501: 169090 };
+    const fees = GOLDEN_FEES;
+    const baseCost = GOLDEN_BASE_COST;
     const { bills, input } = MONTHS['202609'];
     const engine = computePlan(legacyV1Plan(fees), toEngineInput(BUILDING_ROOMS, bills, input, baseCost));
     const totalSpace = [118.8, 49.9, 197.6, 251.9, 391.7, 391.7, 391.7].reduce((s, a) => s + a, 0);
@@ -152,7 +119,7 @@ describe('엔진 legacy-v1 = 기존 계산(정답지)', () => {
         fees.parkingManagementFee * ratio,
       ];
       const totalFeeWI = seven[0] + seven[1] + seven[2] + seven[3] + seven[4] + seven[5] + seven[6];
-      const totalFee = totalFeeWI + baseCost[u.unitNumber as keyof typeof baseCost];
+      const totalFee = totalFeeWI + baseCost[u.unitNumber];
       const feeLines = u.lines.filter((l) => l.group === 'fee');
       expect(feeLines.slice(0, 7).map((l) => l.raw)).toEqual(seven);
       expect(u.groups.find((g) => g.group === 'fee')!.raw).toBe(totalFee);
@@ -201,6 +168,38 @@ describe('엔진 — 방식별 동작', () => {
     expect(a).toEqual([['clean', 5001], ['tv', 2500], ['repair', 33000]]); // 5000.5 → 5001(반올림)
     expect(b).toEqual([['clean', 5001], ['tv', 0], ['elev', 9000], ['repair', 0]]);
     expect(r.units[0].total.amount).toBe(5001 + 2500 + 33000); // item 모드: 줄 금액의 합
+  });
+
+  it('호실별 대수: 금액 = 1대당 × 대수, 없는 호실은 1대, 0대는 0원, 호실별 금액이 있으면 그게 먼저', () => {
+    const three = [...units, { unitId: 3, unitNumber: 103, name: 'C', area: 100, baseCost: 0 }, { unitId: 4, unitNumber: 104, name: 'D', area: 100, baseCost: 0 }];
+    const r = computePlan(
+      {
+        roundingMode: 'end',
+        billedUnits: 'all',
+        groups: [{ code: 'electricity', label: '전기료' }],
+        items: [{ code: 'tv', label: 'TV 수신료', group: 'electricity', method: 'FIXED_PER_UNIT', amount: 2500, perUnitQty: { '101': 2, '103': 0, '104': 3 }, perUnit: { '104': 1000 } }],
+      },
+      { units: three, meters, inputs: {} },
+    );
+    const tv = (n: number) => r.units.find((u) => u.unitNumber === n)!.lines[0];
+    expect([tv(101).label, tv(101).amount, tv(101).qty]).toEqual(['TV 수신료(2대)', 5000, 2]);
+    expect([tv(102).label, tv(102).amount, tv(102).qty]).toEqual(['TV 수신료(1대)', 2500, 1]);
+    expect([tv(103).label, tv(103).amount, tv(103).qty]).toEqual(['TV 수신료(0대)', 0, 0]);
+    expect([tv(104).label, tv(104).amount, tv(104).qty]).toEqual(['TV 수신료', 1000, undefined]);
+    expect(() =>
+      validatePlan({
+        roundingMode: 'end',
+        billedUnits: 'all',
+        groups: [{ code: 'fee', label: '관리비' }],
+        items: [{ code: 'tv', label: 'TV', group: 'fee', method: 'FIXED_PER_UNIT', amount: 2500, perUnitQty: { '101': 1.5 } }],
+      }),
+    ).toThrow('101호 대수');
+  });
+
+  it('요금표 저장(sanitizePlan)이 호실별 대수를 지우지 않는다', () => {
+    const plan = legacyV1Plan();
+    plan.items = plan.items.map((i) => (i.code === 'tv' ? { ...i, perUnitQty: { '101': 2, '102': 0 } } : i));
+    expect(sanitizePlan(plan).items.find((i) => i.code === 'tv')!.perUnitQty).toEqual({ '101': 2, '102': 0 });
   });
 
   it('면적이 있는데 청구되지 않은 호실이 있으면 배분 안 된 금액을 경고', () => {

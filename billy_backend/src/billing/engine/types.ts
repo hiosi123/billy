@@ -65,6 +65,11 @@ export interface ChargeItem {
   rate?: number; // PERCENT_OF 요율(0.1 = 10%)
   amount?: number; // FIXED_PER_UNIT 기본 금액
   perUnit?: Record<string, number>; // FIXED_PER_UNIT 호실별 금액(호수 → 금액)
+  /**
+   * FIXED_PER_UNIT 호실별 수량(호수 → 대수). 있으면 금액 = amount(1대당) × 대수, 없는 호실은 1대, 0 이면 안 냄.
+   * 명세서 줄 이름에 'TV 수신료(2대)'처럼 붙는다. 같은 호실에 perUnit(금액)이 있으면 그 금액이 먼저다.
+   */
+  perUnitQty?: Record<string, number>;
   attr?: 'baseCost'; // UNIT_ATTR 호실 값
   directKey?: string; // DIRECT 월 입력 키 — 값은 inputs[`${directKey}:${호수}`]
 
@@ -86,7 +91,7 @@ export interface ChargePlanDef {
   preset?: string;
   /**
    * 반올림: end = 반올림 전 값으로 소계를 내고 마지막에 반올림(기존 방식),
-   * item = 항목마다 반올림한 값을 더함(명세서 줄의 합 = 소계).
+   * item = 항목마다 반올림한 값을 더함. 엑셀 명세서는 어느 쪽이든 줄을 원 단위로 보여 주고 소계·합계만 끝자리 절삭.
    */
   roundingMode: 'end' | 'item';
   /** 청구 대상: with_meters = 이번 달 검침이 있는 호실만(기존), all = 모든 호실. */
@@ -126,6 +131,8 @@ export interface EngineLine {
   amount: number;
   hidden?: boolean;
   category?: string;
+  /** 호실별 수량으로 낸 줄의 수량(perUnitQty) — label 에도 '(2대)'로 붙어 있다. */
+  qty?: number;
 }
 
 export interface EngineGroupTotal {
