@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
 import { ChargePlan } from './entities/charge-plan.entity';
@@ -91,6 +91,21 @@ export class PlansService {
   async versions(buildingId: number) {
     const rows = await this.repo.find({ where: { buildingId }, order: { effectiveFrom: 'DESC' } });
     return rows.map((r) => ({ effectiveFrom: r.effectiveFrom, preset: r.definition?.preset ?? null, items: r.definition?.items?.length ?? 0, updatedAt: r.updatedAt }));
+  }
+
+  /**
+   * 저장한 요금표 한 버전을 지운다 — 그달부터는 그 앞 버전(없으면 기본 요금표)을 쓴다.
+   * 이미 확정한 명세서는 계산 당시 요금표를 따로 들고 있어 바뀌지 않는다(다시 확정하면 바뀐다).
+   * 잘못 저장한 버전을 앱에서 지울 길이 없어 DB 를 직접 고쳐야 했다(2026-12, 11월분 '기본 상가형 0원').
+   */
+  async remove(buildingId: number, effectiveFrom: string) {
+    if (!MONTH_RE.test(effectiveFrom ?? '')) throw new BadRequestException('적용 시작월은 YYYYMM 형식이어야 합니다');
+    const rows = await this.dataSource.query('DELETE FROM charge_plans WHERE building_id = $1 AND effective_from = $2 RETURNING effective_from', [
+      buildingId,
+      effectiveFrom,
+    ]);
+    if (!rows.length) throw new NotFoundException('지울 요금표가 없습니다');
+    return { removed: effectiveFrom, versions: await this.versions(buildingId) };
   }
 }
 

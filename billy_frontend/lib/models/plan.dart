@@ -150,6 +150,25 @@ class PlanItem {
 
   PlanItem copy() => PlanItem.fromJson(toJson());
 
+  /// 대상 호실 하나를 켜고 끈다. [allUnits] = 건물의 모든 호수.
+  /// '이 호실만'(scopeOnly)에서 마지막 호실을 끄면 목록이 비어 '모든 호실'이 되던 것을 막는다 —
+  /// 끈 그대로 '모든 호실 빼고'로 바꿔 아무 호실에도 받지 않는다(예전엔 101호만 받던 주차비가 전 호실에 붙었다).
+  void setInScope(int unitNumber, bool on, Iterable<int> allUnits) {
+    if (scopeOnly.isNotEmpty) {
+      scopeExclude.remove(unitNumber);
+      if (on) {
+        if (!scopeOnly.contains(unitNumber)) scopeOnly.add(unitNumber);
+      } else {
+        scopeOnly.remove(unitNumber);
+        if (scopeOnly.isEmpty) scopeExclude = allUnits.toSet().toList()..sort();
+      }
+    } else if (on) {
+      scopeExclude.remove(unitNumber);
+    } else if (!scopeExclude.contains(unitNumber)) {
+      scopeExclude.add(unitNumber);
+    }
+  }
+
   /// 금액을 매달 입력하는지(고지서 화면에 칸이 생긴다).
   bool get usesMonthlyInput => cost?.input != null;
 }

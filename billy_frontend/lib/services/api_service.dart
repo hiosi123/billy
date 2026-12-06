@@ -239,6 +239,9 @@ class ApiService {
   Future<void> savePlan(int buildingId, String effectiveFrom, PlanDef plan) async =>
       await _put('/buildings/$buildingId/plan', {'effectiveFrom': effectiveFrom, 'definition': plan.toJson()});
 
+  /// 저장한 요금표 한 버전을 지운다(그달부터는 앞 버전·기본 요금표).
+  Future<void> deletePlan(int buildingId, String effectiveFrom) async => await _delete('/buildings/$buildingId/plan/$effectiveFrom');
+
   Future<PreviewV2> previewPlan(int buildingId, String month, PlanDef plan) async =>
       PreviewV2.fromJson(Map<String, dynamic>.from(await _post('/buildings/$buildingId/plan/preview', {'month': month, 'definition': plan.toJson()})));
 

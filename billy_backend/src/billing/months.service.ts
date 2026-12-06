@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { computePlan, PlanError } from './engine/engine';
 import { ChargePlanDef, EngineInput, EngineResult, Utility } from './engine/types';
 import { INPUT_LABELS, requiredInputs } from './presets';
+import { planWarnings } from './plan-warnings';
 import { PlansService } from './plans.service';
 import { UnitsService } from './units.service';
 
@@ -202,9 +203,15 @@ export class MonthsService {
     }
 
     // 지난달 확정 금액과 비교
-    const last = await this.dataSource.query('SELECT unit_number, total FROM statements WHERE building_id = $1 AND charge_month = $2', [buildingId, prevMonth(month)]);
+    const last = await this.dataSource.query('SELECT unit_number, total, lines FROM statements WHERE building_id = $1 AND charge_month = $2', [
+      buildingId,
+      prevMonth(month),
+    ]);
     const compare: Record<string, number> = {};
     for (const r of last) compare[String(r.unit_number)] = num(r.total);
+
+    // 요금표가 이상해 보이면(0원 항목 · 지난달에 있던 항목이 빠짐) 경고 — 확정은 막지 않는다
+    for (const message of planWarnings(plan, last.map((r: any) => r.lines ?? []))) issues.push({ level: 'warning', message });
 
     const issued = await this.dataSource.query(
       'SELECT COUNT(*)::int AS n, MAX(issued_at) AS at FROM statements WHERE building_id = $1 AND charge_month = $2',

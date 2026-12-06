@@ -81,6 +81,12 @@ export class BillingController {
     return this.plans.save(buildingId, body?.effectiveFrom, body?.definition, user.id);
   }
 
+  /** 저장한 요금표 버전 하나를 지운다(그달부터는 앞 버전·기본 요금표). */
+  @Delete('buildings/:buildingId/plan/:effectiveFrom')
+  removePlan(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('effectiveFrom') effectiveFrom: string) {
+    return this.plans.remove(buildingId, effectiveFrom);
+  }
+
   /** 저장 안 한 요금표로 그달을 미리 계산(쓰기 없음) — '지난달에 적용하면'. */
   @Post('buildings/:buildingId/plan/preview')
   previewPlan(@Param('buildingId', ParseIntPipe) buildingId: number, @Body() body: { month: string; definition: ChargePlanDef }) {

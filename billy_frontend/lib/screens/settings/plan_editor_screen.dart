@@ -149,12 +149,23 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
     _calcTimer = Timer(const Duration(milliseconds: 350), _recalc);
   }
 
+  /// 기다리는·보낸 계산을 버린다 — 늦게 온 옛 계산이 지금 숫자를 덮지 않게(되돌린 뒤 버린 설정의 금액이 다시 떴다).
+  /// setState 안에서 부른다.
+  void _dropPendingCalc() {
+    _calcTimer?.cancel();
+    _calcSeq++;
+    _calcLoading = false;
+  }
+
   /// 요금표를 고친다 — 불러온 것과 같아지면(되돌려 놓으면) '저장 안 한 변경'도 사라진다.
   void _changed(VoidCallback f) {
     setState(() {
       f();
       _dirty = jsonEncode(_plan!.toJson()) != _savedJson;
-      if (!_dirty) _draftCalc = _savedCalc;
+      if (!_dirty) {
+        _dropPendingCalc();
+        _draftCalc = _savedCalc;
+      }
     });
     if (_dirty) _recalcSoon();
   }
@@ -165,6 +176,7 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
     setState(() {
       _plan = PlanDef.fromJson(jsonDecode(_savedJson) as Map<String, dynamic>);
       _dirty = false;
+      _dropPendingCalc();
       _draftCalc = _savedCalc;
     });
   }
@@ -389,6 +401,36 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
     );
   }
 
+  /// 보고 있는 저장 버전을 지운다 — 잘못 저장한 요금표를 앱에서 치울 길(예전엔 DB 를 직접 고쳐야 했다).
+  Future<void> _deleteVersion() async {
+    final from = _effectiveFrom;
+    if (_source != 'saved' || from == null) return;
+    final older = _versions.where((v) => v.compareTo(from) < 0).toList()..sort();
+    final fallback = older.isEmpty ? '기본 요금표' : '${monthLabel(older.last)}부터 쓰던 요금표';
+    final ok = await confirmAction(
+      context,
+      title: '${monthLabel(from)}부터 쓰는 요금표를 지울까요?',
+      message: '지우면 ${monthLabel(from)}부터는 $fallback로 계산합니다. 이미 확정한 명세서는 그대로입니다(다시 확정하면 바뀝니다).'
+          '${_dirty ? ' 저장하지 않은 변경도 사라집니다.' : ''}',
+      ok: '지우기',
+    );
+    if (!ok || !mounted) return;
+    final p = context.read<AppProvider>();
+    try {
+      await p.api.deletePlan(p.buildingId!, from);
+      if (!mounted) return;
+      showSnack(context, '${monthLabel(from)}부터 쓰던 요금표를 지웠습니다 — 이제 $fallback를 씁니다');
+      setState(() {
+        _plan = null;
+        _dirty = false;
+        _month = from;
+      });
+      await _load(from);
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e), error: true);
+    }
+  }
+
   /// 저장하려는 달이 이미 저장된 버전과 겹치면 알려 준다.
   String? _saveNote(String month) {
     final later = _versions.where((v) => v.compareTo(month) > 0).toList()..sort();
@@ -506,8 +548,9 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
   Widget _header(PlanDef plan) {
     final presetName = switch (plan.preset) { 'legacy-v1' => '기존 방식', 'basic-v1' => '기본 상가형', 'blank' => '빈 요금표', _ => '직접 만든 요금표' };
     final title = _source == 'saved' ? '${monthLabel(_effectiveFrom!)}부터 쓰는 요금표' : '기본 요금표';
+    final next = _source == 'saved' ? (_versions.where((v) => v.compareTo(_effectiveFrom!) > 0).toList()..sort()).firstOrNull : null;
     final sub = _source == 'saved'
-        ? '$presetName에서 시작'
+        ? '$presetName에서 시작 · ${next == null ? '지금까지' : '${monthLabel(MonthStepper.shift(next, -1))}까지'}'
         : _versions.isEmpty
             ? '$presetName · 아직 저장 안 함'
             : '$presetName · ${monthLabel(MonthStepper.shift(_versions.last, -1))}까지';
@@ -528,6 +571,18 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
             ]),
           ),
         ]),
+        if (_source == 'saved') ...[
+          const SizedBox(height: BillySpace.xs),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: BillyColors.error),
+              onPressed: _deleteVersion,
+              icon: const Icon(Icons.delete_outline_rounded, size: 20),
+              label: Text('${monthLabel(_effectiveFrom!)}부터 쓰는 요금표 지우기'),
+            ),
+          ),
+        ],
         if (_versions.isNotEmpty) ...[
           const SizedBox(height: BillySpace.md),
           Text('다른 기간 요금표 보기', style: BillyText.captionStrong.copyWith(color: BillyColors.textSecondary)),
@@ -570,7 +625,10 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
               onChanged: (m) {
                 setState(() {
                   _sample = m;
+                  // 전 달 숫자가 새 달 이름 아래 남지 않게 비운다(계산하는 동안은 스피너, 실패하면 오류만)
+                  _dropPendingCalc();
                   _savedCalc = null;
+                  _draftCalc = null;
                 });
                 _recalc(fresh: true);
               },
@@ -793,7 +851,8 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
     final buttons = [
       if (_dirty) TextButton.icon(onPressed: _revert, icon: const Icon(Icons.undo_rounded), label: const Text('되돌리기')),
       OutlinedButton(onPressed: _preview, child: const Text('호실별 합계')),
-      FilledButton(onPressed: _dirty ? _save : null, child: const Text('저장')),
+      // 고친 게 없으면 이 요금표를 그대로 다른 달부터 쓰기(복사) — 옛 요금표를 되살릴 길
+      FilledButton(onPressed: _save, child: Text(_dirty ? '저장' : '다른 달부터 쓰기')),
     ];
     return Material(
       color: BillyColors.surface,
@@ -1391,14 +1450,7 @@ class _ItemPageState extends State<_ItemPage> {
             FilterChip(
               label: Text('${u.unitNumber}호'),
               selected: inScope(it, u.unitNumber),
-              onSelected: (on) => _touch(() {
-                if (it.scopeOnly.isNotEmpty) {
-                  on ? it.scopeOnly.add(u.unitNumber) : it.scopeOnly.remove(u.unitNumber);
-                  it.scopeExclude.remove(u.unitNumber);
-                } else {
-                  on ? it.scopeExclude.remove(u.unitNumber) : it.scopeExclude.add(u.unitNumber);
-                }
-              }),
+              onSelected: (on) => _touch(() => it.setInScope(u.unitNumber, on, units.map((x) => x.unitNumber))),
             ),
         ]),
         if (it.scopeOnly.isNotEmpty || it.scopeExclude.isNotEmpty)
