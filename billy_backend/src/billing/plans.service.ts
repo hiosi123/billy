@@ -95,6 +95,14 @@ export class PlansService {
 }
 
 /** 화면에서 온 요금표를 저장 가능한 모양으로(알 수 없는 칸 제거·숫자 정리). */
+/** 사용량 검산 기준(배) — 1.05~5 사이만 받는다(너무 낮으면 정상 달도 막히고, 너무 높으면 검산이 없는 것과 같다). */
+function usageCheckRatio(v: unknown): number | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 1.05 || n > 5) throw new BadRequestException('사용량 검산 기준은 1.05~5배 사이여야 합니다');
+  return Math.round(n * 100) / 100;
+}
+
 export function sanitizePlan(input: ChargePlanDef): ChargePlanDef {
   if (!input || !Array.isArray(input.items) || !Array.isArray(input.groups)) throw new BadRequestException('요금표 형식이 올바르지 않습니다');
   if (input.items.length > 60) throw new BadRequestException('항목은 60개까지 만들 수 있습니다');
@@ -103,6 +111,7 @@ export function sanitizePlan(input: ChargePlanDef): ChargePlanDef {
     preset: typeof input.preset === 'string' ? input.preset.slice(0, 32) : undefined,
     roundingMode: input.roundingMode === 'item' ? 'item' : 'end',
     billedUnits: input.billedUnits === 'all' ? 'all' : 'with_meters',
+    ...(usageCheckRatio(input.usageCheckRatio) !== undefined ? { usageCheckRatio: usageCheckRatio(input.usageCheckRatio) } : {}),
     groups: input.groups.slice(0, 12).map((g) => ({ code: String(g.code).slice(0, 40), label: String(g.label ?? '').slice(0, 40) })),
     items: input.items.map((i) => {
       const out: Record<string, unknown> = {

@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../app/router.dart';
 import '../../app/shell.dart';
+import '../../app/text_size.dart';
 import '../../providers/app_provider.dart';
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
@@ -45,6 +46,8 @@ class SettingsScreen extends StatelessWidget {
                   ]),
                 ),
                 const SizedBox(height: BillySpace.lg),
+                const _TextSizeCard(),
+                const SizedBox(height: BillySpace.lg),
                 BillyCard(
                   padding: const EdgeInsets.symmetric(vertical: BillySpace.xs),
                   child: tile(
@@ -84,4 +87,35 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 글자 크기 — 이 기기에서 앱 글자를 더 키운다(눈이 편하게).
+class _TextSizeCard extends StatelessWidget {
+  const _TextSizeCard();
+
+  @override
+  Widget build(BuildContext context) => BillyCard(
+        child: ValueListenableBuilder<double>(
+          valueListenable: TextSize.scale,
+          builder: (context, s, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const CircleAvatar(backgroundColor: BillyColors.primarySoft, child: Icon(Icons.text_increase_rounded, color: BillyColors.primary, size: 22)),
+              const SizedBox(width: BillySpace.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('글자 크기', style: BillyText.bodyStrong),
+                  Text(keepAll('글씨가 작게 느껴지면 키워 보세요. 이 기기에만 적용됩니다.'), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: BillySpace.md),
+            SegmentedButton<double>(
+              showSelectedIcon: false,
+              segments: [for (final (name, v) in TextSize.steps) ButtonSegment(value: v, label: Text(name))],
+              selected: {s},
+              onSelectionChanged: (v) => TextSize.set(v.first),
+            ),
+          ]),
+        ),
+      );
 }

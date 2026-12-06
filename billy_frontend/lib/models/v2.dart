@@ -110,17 +110,35 @@ class EngineLineV2 {
   final String label;
   final String group;
   final double amount;
+  /// 반올림 전 값(미리보기만) — '다른 항목의 %' 계산 근거를 보여 줄 때 쓴다. 확정 명세서엔 없어서 amount 로 채운다.
+  final double raw;
+  /// 호실별 대수로 낸 줄의 대수('TV 수신료(2대)').
+  final int? qty;
   final bool hidden;
   final String? category;
-  const EngineLineV2({required this.code, required this.label, required this.group, required this.amount, this.hidden = false, this.category});
+  const EngineLineV2(
+      {required this.code, required this.label, required this.group, required this.amount, double? raw, this.qty, this.hidden = false, this.category})
+      : raw = raw ?? amount;
   factory EngineLineV2.fromJson(Map<String, dynamic> j) => EngineLineV2(
         code: (j['code'] ?? '').toString(),
         label: (j['label'] ?? '').toString(),
         group: (j['group'] ?? '').toString(),
         amount: toDouble(j['amount']),
+        raw: toDoubleSafe(j['raw']),
+        qty: toIntSafe(j['qty']),
         hidden: j['hidden'] == true,
         category: j['category']?.toString(),
       );
+}
+
+/// 항목별 건물 합계(미리보기) — allocated = 호실 금액(반올림)의 합, pool = 나눈 원금(나누는 방식만).
+class ItemTotalV2 {
+  final String code;
+  final double allocated;
+  final double? pool;
+  const ItemTotalV2({required this.code, required this.allocated, this.pool});
+  factory ItemTotalV2.fromJson(Map<String, dynamic> j) =>
+      ItemTotalV2(code: (j['code'] ?? '').toString(), allocated: toDouble(j['allocated']), pool: toDoubleSafe(j['pool']));
 }
 
 class GroupTotalV2 {
@@ -238,6 +256,8 @@ class PreviewV2 {
   final Map<int, double> lastTotals; // 지난달 확정 합계(호수 → 금액)
   final int issuedCount;
   final String? issuedAt;
+  /// 항목별 건물 합계·나눈 원금(계산 못 하면 빈 목록).
+  final List<ItemTotalV2> itemTotals;
   const PreviewV2({
     required this.month,
     required this.planSource,
@@ -252,6 +272,7 @@ class PreviewV2 {
     required this.lastTotals,
     required this.issuedCount,
     this.issuedAt,
+    this.itemTotals = const [],
   });
   factory PreviewV2.fromJson(Map<String, dynamic> j) {
     final plan = _map(j['plan']);
@@ -272,10 +293,16 @@ class PreviewV2 {
       lastTotals: {for (final e in _map(j['compare']).entries) toInt(e.key): toDouble(e.value)},
       issuedCount: toInt(issued['count']),
       issuedAt: issued['issuedAt']?.toString(),
+      itemTotals: result is Map ? _list(result['itemTotals']).map((e) => ItemTotalV2.fromJson(_map(e))).toList() : const [],
     );
   }
   bool get hasErrors => issues.any((i) => i.error);
   double get total => units.fold(0.0, (s, u) => s + u.total);
+
+  /// 그달 입력값(고지서 금액 등) — 요금표가 쓰는 키만 온다. 입력 안 한 칸은 없다.
+  Map<String, double> get inputValues => {for (final r in required) if (r.value != null) r.key: r.value!};
+
+  ItemTotalV2? itemTotal(String code) => itemTotals.where((t) => t.code == code).firstOrNull;
 }
 
 /// 명세서 설정.

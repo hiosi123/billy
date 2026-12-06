@@ -22,8 +22,8 @@ const LEGACY_COLUMNS: Record<string, string> = {
 };
 
 const MONTH_RE = /^\d{6}$/;
-/** 호실 사용량 합이 고지서 사용량의 이 배수를 넘으면 검침 오류(2026-10 9월분 소수점 빠짐 사고 규칙 그대로). */
-const USAGE_SUM_TOLERANCE = 1.3;
+/** 호실 사용량 합이 고지서 사용량의 이 배수를 넘으면 검침 오류 — 요금표에 기준(usageCheckRatio)이 없을 때 쓰는 기본값(2026-10 9월분 소수점 빠짐 사고 규칙). */
+export const DEFAULT_USAGE_CHECK_RATIO = 1.3;
 const MAX_TOTAL = 1e12; // statements.total numeric(14,2)
 
 const num = (v: unknown) => (v === null || v === undefined ? 0 : parseFloat(String(v)) || 0);
@@ -259,7 +259,7 @@ export class MonthsService {
       if (!(total > 0)) continue;
       const cur = byUnit(input, c.utility);
       const sum = [...cur.values()].reduce((s, v) => s + v, 0);
-      if (sum <= total * USAGE_SUM_TOLERANCE) continue;
+      if (sum <= total * (plan.usageCheckRatio ?? DEFAULT_USAGE_CHECK_RATIO)) continue;
       last ??= await this.engineInput(buildingId, prevMonth(month));
       const prev = byUnit(last, c.utility);
       const name = (uid: number) => {

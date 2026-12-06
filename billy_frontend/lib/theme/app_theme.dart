@@ -36,9 +36,10 @@ class BillyColors {
 
   // 텍스트 (슬레이트 계열)
   static const textPrimary = Color(0xFF1E293B);
-  static const textSecondary = Color(0xFF64748B);
-  static const textHint = Color(0xFF94A3B8);
-  static const border = Color(0xFFE2E8F0);
+  // 어르신도 읽기 쉽게 보조 글자도 진하게(흰 바탕 대비 7:1 이상), 흐린 글자도 4.5:1 이상
+  static const textSecondary = Color(0xFF475569);
+  static const textHint = Color(0xFF64748B);
+  static const border = Color(0xFFD5DCE6);
   static const scrim = Color(0x8A000000); // 사진 위 글자 띠
   static const photoBackdrop = Color(0xFF000000); // 사진 크게 보기 배경
 
@@ -114,20 +115,21 @@ class BillyRadius {
   static const xl = 20.0;
 }
 
-/// 글자 단계 — 굵기는 번들 폰트(400·700) 두 가지만 쓴다. 최소 11px(작은 글씨는 어르신 사용자에게 힘들다).
+/// 글자 단계 — 굵기는 번들 폰트(400·700) 두 가지만 쓴다.
+/// 어르신 사용자 기준(2026-12): 본문 16px, 가장 작은 글씨도 13px. 설정 › 글자 크기에서 더 키울 수 있다(main.dart textScaler).
 class BillyText {
   static const _f = 'NotoSansKR';
   static const tabular = [FontFeature.tabularFigures()];
 
-  static const display = TextStyle(fontFamily: _f, fontSize: 26, fontWeight: FontWeight.w700, height: 1.25, letterSpacing: -0.4);
-  static const headline = TextStyle(fontFamily: _f, fontSize: 21, fontWeight: FontWeight.w700, height: 1.3, letterSpacing: -0.3);
-  static const title = TextStyle(fontFamily: _f, fontSize: 17, fontWeight: FontWeight.w700, height: 1.35, letterSpacing: -0.2);
-  static const subtitle = TextStyle(fontFamily: _f, fontSize: 15, fontWeight: FontWeight.w700, height: 1.4);
-  static const body = TextStyle(fontFamily: _f, fontSize: 14, fontWeight: FontWeight.w400, height: 1.5);
-  static const bodyStrong = TextStyle(fontFamily: _f, fontSize: 14, fontWeight: FontWeight.w700, height: 1.5);
-  static const caption = TextStyle(fontFamily: _f, fontSize: 12.5, fontWeight: FontWeight.w400, height: 1.45);
-  static const captionStrong = TextStyle(fontFamily: _f, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.45);
-  static const tiny = TextStyle(fontFamily: _f, fontSize: 11, fontWeight: FontWeight.w700, height: 1.35, letterSpacing: 0.1);
+  static const display = TextStyle(fontFamily: _f, fontSize: 28, fontWeight: FontWeight.w700, height: 1.25, letterSpacing: -0.4);
+  static const headline = TextStyle(fontFamily: _f, fontSize: 23, fontWeight: FontWeight.w700, height: 1.3, letterSpacing: -0.3);
+  static const title = TextStyle(fontFamily: _f, fontSize: 19, fontWeight: FontWeight.w700, height: 1.35, letterSpacing: -0.2);
+  static const subtitle = TextStyle(fontFamily: _f, fontSize: 17, fontWeight: FontWeight.w700, height: 1.4);
+  static const body = TextStyle(fontFamily: _f, fontSize: 16, fontWeight: FontWeight.w400, height: 1.5);
+  static const bodyStrong = TextStyle(fontFamily: _f, fontSize: 16, fontWeight: FontWeight.w700, height: 1.5);
+  static const caption = TextStyle(fontFamily: _f, fontSize: 14.5, fontWeight: FontWeight.w400, height: 1.5);
+  static const captionStrong = TextStyle(fontFamily: _f, fontSize: 14.5, fontWeight: FontWeight.w700, height: 1.5);
+  static const tiny = TextStyle(fontFamily: _f, fontSize: 13, fontWeight: FontWeight.w700, height: 1.35, letterSpacing: 0.1);
 
   /// 금액 — 자릿수가 맞게 고정폭 숫자.
   static TextStyle money(double size, {Color color = BillyColors.textPrimary, FontWeight weight = FontWeight.w700}) =>
@@ -148,6 +150,9 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       fontFamily: 'NotoSansKR',
+      // 웹·데스크톱도 폰과 같은 넉넉한 누름 영역(기본은 데스크톱에서 촘촘하게 줄인다)
+      visualDensity: VisualDensity.standard,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       colorScheme: scheme,
       scaffoldBackgroundColor: BillyColors.background,
       textTheme: const TextTheme(
@@ -165,7 +170,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
-        titleTextStyle: TextStyle(fontFamily: 'NotoSansKR', color: BillyColors.textPrimary, fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.2),
+        titleTextStyle: TextStyle(fontFamily: 'NotoSansKR', color: BillyColors.textPrimary, fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.2),
         iconTheme: IconThemeData(color: BillyColors.textPrimary),
       ),
       cardTheme: CardThemeData(
@@ -179,7 +184,7 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 48),
+          minimumSize: const Size(72, 54),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BillyRadius.md)),
           textStyle: BillyText.bodyStrong,
         ),
@@ -189,28 +194,46 @@ class AppTheme {
           backgroundColor: BillyColors.primary,
           foregroundColor: BillyColors.onDark,
           elevation: 0,
-          minimumSize: const Size(64, 48),
+          minimumSize: const Size(72, 54),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BillyRadius.md)),
           textStyle: BillyText.bodyStrong,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(64, 48),
+          minimumSize: const Size(72, 54),
           side: const BorderSide(color: BillyColors.border),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BillyRadius.md)),
           textStyle: BillyText.bodyStrong,
         ),
       ),
-      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(textStyle: BillyText.bodyStrong)),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(textStyle: BillyText.bodyStrong, minimumSize: const Size(48, 48))),
+      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(minimumSize: const Size(48, 48), iconSize: 26)),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        // 고른 칸은 진한 파랑 바탕·흰 글자 — 체크 표시 없이도 한눈에(체크 표시가 폰 폭에서 글을 두 줄로 밀어냈다)
+        style: SegmentedButton.styleFrom(
+          minimumSize: const Size(48, 50),
+          textStyle: BillyText.bodyStrong,
+          selectedBackgroundColor: BillyColors.primary,
+          selectedForegroundColor: BillyColors.onDark,
+          side: const BorderSide(color: BillyColors.border, width: 1.5),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        titleTextStyle: BillyText.bodyStrong.copyWith(color: BillyColors.textPrimary),
+        subtitleTextStyle: BillyText.caption.copyWith(color: BillyColors.textSecondary),
+        minVerticalPadding: 10,
+      ),
+      popupMenuTheme: PopupMenuThemeData(textStyle: BillyText.body.copyWith(color: BillyColors.textPrimary)),
       inputDecorationTheme: InputDecorationTheme(
         // 칸 아래 도움말·오류가 한 줄에서 '…'로 잘리지 않게(폰 폭·큰 글자)
-        helperMaxLines: 2,
+        helperMaxLines: 3,
+        helperStyle: BillyText.caption.copyWith(color: BillyColors.textSecondary),
         errorMaxLines: 3,
         filled: true,
         fillColor: BillyColors.surfaceAlt,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        isDense: false,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         labelStyle: BillyText.body.copyWith(color: BillyColors.textSecondary),
         hintStyle: BillyText.body.copyWith(color: BillyColors.textHint),
         border: outline(BillyColors.border),
@@ -221,19 +244,20 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: BillyColors.surface,
         indicatorColor: BillyColors.primarySoft,
-        height: 64,
-        labelTextStyle: WidgetStateProperty.resolveWith((s) => BillyText.tiny.copyWith(
+        height: 76,
+        labelTextStyle: WidgetStateProperty.resolveWith((s) => BillyText.captionStrong.copyWith(
               color: s.contains(WidgetState.selected) ? BillyColors.primary : BillyColors.textSecondary,
             )),
         iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(
+              size: 28,
               color: s.contains(WidgetState.selected) ? BillyColors.primary : BillyColors.textSecondary,
             )),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: BillyColors.surface,
         indicatorColor: BillyColors.primarySoft,
-        selectedIconTheme: const IconThemeData(color: BillyColors.primary),
-        unselectedIconTheme: const IconThemeData(color: BillyColors.textSecondary),
+        selectedIconTheme: const IconThemeData(color: BillyColors.primary, size: 28),
+        unselectedIconTheme: const IconThemeData(color: BillyColors.textSecondary, size: 28),
         selectedLabelTextStyle: BillyText.captionStrong.copyWith(color: BillyColors.primary),
         unselectedLabelTextStyle: BillyText.caption.copyWith(color: BillyColors.textSecondary),
       ),
@@ -247,6 +271,7 @@ class AppTheme {
         backgroundColor: BillyColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BillyRadius.xl)),
         titleTextStyle: BillyText.title.copyWith(color: BillyColors.textPrimary),
+        contentTextStyle: BillyText.body.copyWith(color: BillyColors.textPrimary),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: BillyColors.surface,
@@ -255,6 +280,7 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         labelStyle: BillyText.captionStrong,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         side: const BorderSide(color: BillyColors.border),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BillyRadius.sm)),
       ),

@@ -96,6 +96,11 @@ export interface ChargePlanDef {
   roundingMode: 'end' | 'item';
   /** 청구 대상: with_meters = 이번 달 검침이 있는 호실만(기존), all = 모든 호실. */
   billedUnits: 'with_meters' | 'all';
+  /**
+   * 사용량 검산 기준(배): 호실 사용량 합이 고지서 사용량의 이 배수를 넘으면 확정을 막는다(검침 소수점 빠짐 등).
+   * 없으면 1.3(2026-10 9월분 사고 뒤 정한 값). 계산 금액에는 영향이 없다.
+   */
+  usageCheckRatio?: number;
   groups: ChargeGroup[];
   items: ChargeItem[];
 }

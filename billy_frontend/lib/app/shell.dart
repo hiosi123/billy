@@ -167,7 +167,10 @@ class _BuildingShellState extends State<BuildingShell> {
 /// [back] 이 있으면 설정 안쪽 화면처럼 왼쪽에 뒤로 단추를 둔다(폰에서 돌아갈 길).
 PreferredSizeWidget buildingAppBar(BuildContext context, String title, {List<Widget>? actions, PreferredSizeWidget? bottom, String? back}) {
   final b = context.watch<AppProvider>().building;
+  // 건물 이름 + 제목 두 줄 — 글자 크기(설정·기기)를 키우면 높이도 따라 키워 제목 아래가 잘리지 않게
+  final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
   return AppBar(
+    toolbarHeight: (64 * scale).clamp(64, 104).toDouble(),
     automaticallyImplyLeading: false,
     // 설정 안쪽 화면은 설정 위에 쌓여 있다 — 꺼내서 돌아간다(새 주소로 가면 브라우저 뒤로가 다시 안쪽으로 돌아왔다)
     leading: back == null
@@ -176,6 +179,7 @@ PreferredSizeWidget buildingAppBar(BuildContext context, String title, {List<Wid
     titleSpacing: back == null ? BillySpace.gutter : 0,
     title: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         // 건물 목록으로 가는 길 — 손가락으로 누르기 쉽게 위아래를 넓힌다(예전엔 글자 높이 18px 뿐)
         InkWell(

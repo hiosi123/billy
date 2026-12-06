@@ -6,7 +6,7 @@ import { AuthUser, CurrentUser } from '../common/current-user.decorator';
 import { ChargePlanDef, METHOD_LABELS } from './engine/types';
 import { INPUT_LABELS, LEGAL_CATEGORIES, PRESETS } from './presets';
 import { PlansService, sanitizePlan } from './plans.service';
-import { MonthsService } from './months.service';
+import { DEFAULT_USAGE_CHECK_RATIO, MonthsService } from './months.service';
 import { UnitsService } from './units.service';
 import { SettingsService } from './settings.service';
 import { StatementExcelService } from './statement-excel.service';
@@ -58,7 +58,13 @@ export class BillingController {
   async plan(@Param('buildingId', ParseIntPipe) buildingId: number, @Query('month') month: string) {
     const m = /^\d{6}$/.test(month ?? '') ? month : '999912';
     const eff = await this.plans.effective(buildingId, m);
-    return { ...eff, versions: await this.plans.versions(buildingId), defaultPreset: await this.plans.defaultPresetId(buildingId) };
+    return {
+      ...eff,
+      versions: await this.plans.versions(buildingId),
+      defaultPreset: await this.plans.defaultPresetId(buildingId),
+      // 요금표에 값이 없을 때 서버가 쓰는 기본값 — 화면이 같은 숫자를 따로 들고 있지 않게 내려 준다
+      defaults: { usageCheckRatio: DEFAULT_USAGE_CHECK_RATIO },
+    };
   }
 
   @Get('buildings/:buildingId/plan/preset/:presetId')

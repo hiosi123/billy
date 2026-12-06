@@ -4,21 +4,26 @@ import '../utils/num_parse.dart';
 
 /// 항목 방식 — 화면에는 쉬운 말로.
 enum ChargeMethod {
-  areaSplit('AREA_SPLIT', '면적 비율로 나눔', '금액 × 호실 면적 ÷ 전체 면적. 일반관리비·승강기유지비 등.'),
-  equalSplit('EQUAL_SPLIT', '호실 수로 똑같이', '금액 ÷ 호실 수. 청소비 등.'),
-  usageSplit('USAGE_SPLIT', '사용량 비율로 나눔', '금액 × 호실 사용량 ÷ 사용량 합계. 수도요금 등.'),
-  unitPrice('UNIT_PRICE', '사용량 × 단가', '단가 = 고지서 금액 ÷ 고지서 사용량. 전기 사용분.'),
-  remainder('REMAINDER', '남는 금액(공용분)을 나눔', '고지서 금액에서 호실 사용분을 뺀 나머지. 공용 전기.'),
+  areaSplit('AREA_SPLIT', '면적 비율로 나눔', '금액 × 호실 면적 ÷ 전체 면적. 일반관리비·승강기유지비 등.',
+      '예) 한 달 30만 원 → 전체 500m² 중 50m² 호실은 10%인 3만 원'),
+  equalSplit('EQUAL_SPLIT', '호실 수로 똑같이', '금액 ÷ 호실 수. 청소비 등.', '예) 한 달 10만 원 ÷ 5호실 = 호실마다 2만 원'),
+  usageSplit('USAGE_SPLIT', '사용량 비율로 나눔', '금액 × 호실 사용량 ÷ 사용량 합계. 수도요금 등.',
+      '예) 수도요금 12만 원, 전체 100m³ 중 20m³ 쓴 호실은 2만 4천 원'),
+  unitPrice('UNIT_PRICE', '사용량 × 단가', '단가 = 고지서 금액 ÷ 고지서 사용량. 전기 사용분.', '예) 고지서 171만 원 ÷ 1만 kWh = 1kWh당 171원 × 호실 사용량'),
+  remainder('REMAINDER', '남는 금액(공용분)을 나눔', '고지서 금액에서 호실 사용분을 뺀 나머지. 공용 전기.',
+      '예) 전기요금 − 호실들 사용분 합계 = 복도·계단 전기 → 면적으로 나눔'),
   // '고정 금액'은 호실 화면의 호실별 금액(화재보험료 등)과 헷갈려 '같은 금액'으로 부른다
-  fixedPerUnit('FIXED_PER_UNIT', '호실마다 같은 금액', '모든 호실에 같은 금액(호실별로 다르게도). TV수신료·주차비.'),
-  percentOf('PERCENT_OF', '다른 항목의 %', '고른 항목들의 합 × 요율. 부가세 10% 등.'),
-  unitAttr('UNIT_ATTR', '호실에 정해 둔 금액', '호실 정보의 고정 금액. 화재보험료 등.'),
-  direct('DIRECT', '그달 직접 입력', '매달 호실별로 금액을 직접 넣는다. 수선비 청구 등.');
+  fixedPerUnit('FIXED_PER_UNIT', '호실마다 같은 금액', '모든 호실에 같은 금액(호실별로 다르게, 대수만큼도). TV수신료·주차비.',
+      '예) TV 수신료 1대당 2,500원 × 호실별 대수, 주차비 6만 원'),
+  percentOf('PERCENT_OF', '다른 항목의 %', '고른 항목들의 합 × 요율. 부가세 10% 등.', '예) 부가세 = (전기료 + 공동전기료) × 10%'),
+  unitAttr('UNIT_ATTR', '호실에 정해 둔 금액', '호실 정보의 고정 금액. 화재보험료 등.', '예) 화재보험료 — 호실 화면에서 호실마다 금액을 정해 둠'),
+  direct('DIRECT', '그달 직접 입력', '매달 호실별로 금액을 직접 넣는다. 수선비 청구 등.', '예) 이번 달 수선비를 고친 호실에만 청구');
 
   final String code;
   final String label;
   final String help;
-  const ChargeMethod(this.code, this.label, this.help);
+  final String example;
+  const ChargeMethod(this.code, this.label, this.help, this.example);
 
   static ChargeMethod of(String? code) => ChargeMethod.values.firstWhere((m) => m.code == code, orElse: () => ChargeMethod.fixedPerUnit);
 }
@@ -160,14 +165,17 @@ class PlanDef {
   String? preset;
   String roundingMode; // end | item
   String billedUnits; // with_meters | all
+  /// 사용량 검산 기준(배) — 호실 사용량 합이 고지서 사용량의 이 배수를 넘으면 확정을 막는다. null = 서버 기본값.
+  double? usageCheckRatio;
   List<PlanGroup> groups;
   List<PlanItem> items;
-  PlanDef({this.preset, this.roundingMode = 'item', this.billedUnits = 'all', required this.groups, required this.items});
+  PlanDef({this.preset, this.roundingMode = 'item', this.billedUnits = 'all', this.usageCheckRatio, required this.groups, required this.items});
 
   factory PlanDef.fromJson(Map<String, dynamic> j) => PlanDef(
         preset: j['preset']?.toString(),
         roundingMode: j['roundingMode'] == 'end' ? 'end' : 'item',
         billedUnits: j['billedUnits'] == 'with_meters' ? 'with_meters' : 'all',
+        usageCheckRatio: toDoubleSafe(j['usageCheckRatio']),
         groups: ((j['groups'] as List?) ?? []).map((g) => PlanGroup((g['code'] ?? '').toString(), (g['label'] ?? '').toString())).toList(),
         items: ((j['items'] as List?) ?? []).map((e) => PlanItem.fromJson(Map<String, dynamic>.from(e))).toList(),
       );
@@ -176,6 +184,7 @@ class PlanDef {
         if (preset != null) 'preset': preset,
         'roundingMode': roundingMode,
         'billedUnits': billedUnits,
+        if (usageCheckRatio != null) 'usageCheckRatio': usageCheckRatio,
         'groups': groups.map((g) => g.toJson()).toList(),
         'items': items.map((i) => i.toJson()).toList(),
       };

@@ -8,6 +8,7 @@ import '../models/bill.dart';
 import '../models/v2.dart';
 import '../models/plan.dart';
 import '../models/user.dart';
+import '../utils/num_parse.dart';
 
 class ApiService {
   static const String baseUrl =
@@ -219,7 +220,8 @@ class ApiService {
       UnitV2.fromJson(Map<String, dynamic>.from(await _put('/buildings/$buildingId/units/$unitId', data)));
 
   /// 그달에 쓰일 요금표(+ 버전 목록·기본 프리셋).
-  Future<({PlanDef plan, String source, String? effectiveFrom, List<String> versions, String defaultPreset})> getPlan(int buildingId, String month) async {
+  Future<({PlanDef plan, String source, String? effectiveFrom, List<String> versions, String defaultPreset, double? defaultUsageCheckRatio})> getPlan(
+      int buildingId, String month) async {
     final j = Map<String, dynamic>.from(await _get('/buildings/$buildingId/plan?month=$month'));
     return (
       plan: PlanDef.fromJson(Map<String, dynamic>.from(j['definition'])),
@@ -227,6 +229,7 @@ class ApiService {
       effectiveFrom: j['effectiveFrom']?.toString(),
       versions: ((j['versions'] as List?) ?? []).map((v) => (v['effectiveFrom'] ?? '').toString()).toList(),
       defaultPreset: (j['defaultPreset'] ?? '').toString(),
+      defaultUsageCheckRatio: toDoubleSafe((j['defaults'] is Map ? j['defaults'] as Map : const {})['usageCheckRatio']),
     );
   }
 
