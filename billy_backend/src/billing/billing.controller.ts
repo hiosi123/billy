@@ -101,7 +101,7 @@ export class BillingController {
 
   @Get('buildings/:buildingId/months/:month/inputs')
   inputs(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string) {
-    return this.months.getInputs(buildingId, month);
+    return this.months.getInputsForView(buildingId, month);
   }
 
   @Put('buildings/:buildingId/months/:month/inputs')

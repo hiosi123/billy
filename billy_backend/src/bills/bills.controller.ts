@@ -27,6 +27,7 @@ import { ReadBillElecDto } from './dto/read-bill-elec.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../access/admin.guard';
 import { AccessService } from '../access/access.service';
+import { PhotoUrlService } from '../upload/photo-url.service';
 import { AuthUser, CurrentUser } from '../common/current-user.decorator';
 
 @UseGuards(JwtAuthGuard)
@@ -37,12 +38,22 @@ export class BillsController {
     private readonly excelService: ExcelService,
     private readonly meterOcrService: MeterOcrService,
     private readonly access: AccessService,
+    private readonly photoUrls: PhotoUrlService,
   ) {}
+
+  /** 계량기 사진 주소를 잠깐 열리는 보기 주소로 바꾼다. */
+  private async withPhotos<T extends { waterMeterPhoto: string | null; electricityMeterPhoto: string | null }>(b: T): Promise<T> {
+    const [waterMeterPhoto, electricityMeterPhoto] = await Promise.all([
+      this.photoUrls.toView(b.waterMeterPhoto),
+      this.photoUrls.toView(b.electricityMeterPhoto),
+    ]);
+    return { ...b, waterMeterPhoto, electricityMeterPhoto };
+  }
 
   @UseGuards(AdminGuard)
   @Get()
-  findAll() {
-    return this.billsService.findAll();
+  async findAll() {
+    return Promise.all((await this.billsService.findAll()).map((b) => this.withPhotos(b)));
   }
 
   // ── 정적 경로 (:id 보다 먼저) ──────────────────────────────
@@ -58,19 +69,23 @@ export class BillsController {
     const bid = parseInt(buildingId, 10) || 0;
     if (bid) await this.access.assertBuilding(user, bid);
     else if (!this.access.isAdmin(user)) throw new BadRequestException('건물을 지정해주세요');
-    return this.billsService.getByCondition(
+    const rows = await this.billsService.getByCondition(
       month,
       parseInt(roomId, 10) || 0,
       parseInt(floorId, 10) || 0,
       parseInt(buildingId, 10) || 0,
     );
+    return Promise.all(rows.map((b) => this.withPhotos(b)));
   }
 
   @Post('measurements')
   async insertMeasure(@Body() usage: UsageDto, @CurrentUser() user: AuthUser) {
     await this.access.assertBuilding(user, usage.BuildingId);
     await this.billsService.assertRoomInBuilding(usage.RoomId, usage.BuildingId);
-    return this.billsService.insertMeasure(usage);
+    if (usage.WaterMeterPhoto) usage.WaterMeterPhoto = this.photoUrls.toStored(usage.WaterMeterPhoto);
+    if (usage.ElectricityMeterPhoto) usage.ElectricityMeterPhoto = this.photoUrls.toStored(usage.ElectricityMeterPhoto);
+    const bill = await this.billsService.insertMeasure(usage);
+    return bill ? this.withPhotos(bill) : bill;
   }
 
   @Post('calculate')
@@ -123,20 +138,20 @@ export class BillsController {
   @Get(':id')
   async findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
     await this.access.assertRow(user, 'bills', 'bill_id', id);
-    return this.billsService.findOne(id);
+    return this.withPhotos(await this.billsService.findOne(id));
   }
 
   @Post()
   async create(@Body() dto: CreateBillDto, @CurrentUser() user: AuthUser) {
     await this.access.assertBuilding(user, dto.buildingId);
-    return this.billsService.create(dto);
+    return this.withPhotos(await this.billsService.create(dto));
   }
 
   @Put(':id')
   async update(@Param('id', ParseIntPipe) id: number, @Body() dto: CreateBillDto, @CurrentUser() user: AuthUser) {
     await this.access.assertRow(user, 'bills', 'bill_id', id);
     await this.access.assertBuilding(user, dto.buildingId);
-    return this.billsService.update(id, dto);
+    return this.withPhotos(await this.billsService.update(id, dto));
   }
 
   @Delete(':id')
