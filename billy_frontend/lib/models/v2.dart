@@ -160,7 +160,13 @@ class UnitBill {
   final List<EngineLineV2> lines;
   final List<GroupTotalV2> groups;
   final double total;
+  /// 명세서에 찍히는 납부 금액(끝자리를 버린 값). 앱도 이 금액을 보이고, 다 받았는지도 이것으로 본다.
+  final double due;
+  /// 고지서가 두 장(관리비 · 전기·수도)인 건물의 장별 금액. 한 장이면 비어 있다.
+  final List<(String, double)> slips;
   // 확정 명세서만
+  final String month;
+  final String? dueOn;
   final int? statementId;
   final double paidAmount;
   final String? paidAt;
@@ -174,11 +180,17 @@ class UnitBill {
     required this.lines,
     required this.groups,
     required this.total,
+    double? due,
+    this.slips = const [],
+    this.month = '',
+    this.dueOn,
     this.statementId,
     this.paidAmount = 0,
     this.paidAt,
     this.memo,
-  });
+  }) : due = due ?? total;
+
+  static List<(String, double)> _slips(dynamic v) => [for (final s in _list(v)) ((_map(s)['label'] ?? '').toString(), toDouble(_map(s)['amount']))];
 
   /// 미리보기 결과(engine units[]).
   factory UnitBill.fromPreview(Map<String, dynamic> j) {
@@ -192,6 +204,8 @@ class UnitBill {
       lines: _list(j['lines']).map((e) => EngineLineV2.fromJson(_map(e))).toList(),
       groups: _list(j['groups']).map((e) => GroupTotalV2.fromJson(_map(e))).toList(),
       total: toDouble(_map(j['total'])['amount']),
+      due: toDoubleSafe(j['due']),
+      slips: _slips(j['slips']),
     );
   }
 
@@ -207,6 +221,10 @@ class UnitBill {
       lines: _list(j['lines']).map((e) => EngineLineV2.fromJson(_map(e))).toList(),
       groups: _list(j['groups']).map((e) => GroupTotalV2.fromJson(_map(e))).toList(),
       total: toDouble(j['total']),
+      due: toDoubleSafe(j['due']),
+      slips: _slips(j['slips']),
+      month: (j['chargeMonth'] ?? '').toString(),
+      dueOn: j['dueOn']?.toString(),
       statementId: toIntSafe(j['statementId']),
       paidAmount: toDouble(j['paidAmount']),
       paidAt: j['paidAt']?.toString(),
@@ -215,10 +233,41 @@ class UnitBill {
   }
 
   String get title => name.isEmpty ? '$unitNumber호' : '$unitNumber호 $name';
-  double get unpaid => (total - paidAmount).clamp(0, double.infinity).toDouble();
+  double get unpaid => (due - paidAmount).clamp(0, double.infinity).toDouble();
   // 0원 명세서는 받을 게 없으니 완납 — 예전엔 영원히 '미납'으로 남았다
-  bool get paid => statementId != null && (total <= 0 || paidAmount >= total);
-  bool get partlyPaid => paidAmount > 0 && paidAmount < total;
+  bool get paid => statementId != null && (due <= 0 || paidAmount >= due);
+  bool get partlyPaid => paidAmount > 0 && !paid;
+
+  /// 납부 기한이 지났는데 다 못 받았다.
+  bool get overdue {
+    final d = DateTime.tryParse(dueOn ?? '');
+    return !paid && d != null && DateTime.now().isAfter(d.add(const Duration(days: 1)));
+  }
+}
+
+/// 장부 — 모든 달의 명세서(항목 줄은 없다)와 호실별 사용량. 새 달부터.
+class LedgerV2 {
+  final List<UnitBill> statements;
+  final List<({String month, int unitNumber, double electricity, double water})> usage; // 옛 달부터
+  const LedgerV2({required this.statements, required this.usage});
+  factory LedgerV2.fromJson(Map<String, dynamic> j) => LedgerV2(
+        statements: [for (final e in _list(j['statements'])) UnitBill.fromStatement(_map(e))],
+        usage: [
+          for (final e in _list(j['usage']).map(_map))
+            (month: e['month'].toString(), unitNumber: toInt(e['unitNumber']), electricity: toDouble(e['electricity']), water: toDouble(e['water'])),
+        ],
+      );
+}
+
+/// 전기 또는 수도 한쪽의 검침 현황 — 둘은 들어오는 날이 다르다.
+class ReadingSide {
+  final int total;
+  final int entered;
+  final List<String> missing;
+  const ReadingSide({this.total = 0, this.entered = 0, this.missing = const []});
+  factory ReadingSide.fromJson(Map<String, dynamic> j) =>
+      ReadingSide(total: toInt(j['total']), entered: toInt(j['entered']), missing: [for (final m in _list(j['missing'])) m.toString()]);
+  bool get done => entered >= total;
 }
 
 class Issue {
@@ -251,6 +300,8 @@ class PreviewV2 {
   final int readingsTotal;
   final int readingsEntered;
   final List<String> readingsMissing;
+  final ReadingSide electricity;
+  final ReadingSide water;
   final List<UnitBill> units; // 계산 못 하면 빈 목록
   final List<Issue> issues;
   final Map<int, double> lastTotals; // 지난달 확정 합계(호수 → 금액)
@@ -267,6 +318,8 @@ class PreviewV2 {
     required this.readingsTotal,
     required this.readingsEntered,
     required this.readingsMissing,
+    this.electricity = const ReadingSide(),
+    this.water = const ReadingSide(),
     required this.units,
     required this.issues,
     required this.lastTotals,
@@ -288,6 +341,8 @@ class PreviewV2 {
       readingsTotal: toInt(readings['total']),
       readingsEntered: toInt(readings['entered']),
       readingsMissing: _list(readings['missing']).map((e) => e.toString()).toList(),
+      electricity: ReadingSide.fromJson(_map(readings['electricity'])),
+      water: ReadingSide.fromJson(_map(readings['water'])),
       units: result is Map ? _list(result['units']).map((e) => UnitBill.fromPreview(_map(e))).toList() : const [],
       issues: _list(j['issues']).map((e) => Issue(_map(e)['level'] == 'error', (_map(e)['message'] ?? '').toString())).toList(),
       lastTotals: {for (final e in _map(j['compare']).entries) toInt(e.key): toDouble(e.value)},
@@ -298,6 +353,7 @@ class PreviewV2 {
   }
   bool get hasErrors => issues.any((i) => i.error);
   double get total => units.fold(0.0, (s, u) => s + u.total);
+  double get due => units.fold(0.0, (s, u) => s + u.due);
 
   /// 그달 입력값(고지서 금액 등) — 요금표가 쓰는 키만 온다. 입력 안 한 칸은 없다.
   Map<String, double> get inputValues => {for (final r in required) if (r.value != null) r.key: r.value!};

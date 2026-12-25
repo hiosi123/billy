@@ -119,6 +119,16 @@ export function calculateDifference(a: number, b: number, multi: number): number
   return diff;
 }
 
+/**
+ * 계량기 한쪽(전기 또는 수도)의 이번달 지침과 사용량. [last] 는 앞선 지침(기록이 없으면 null), [fixed] 는 고정 사용량(0 이면 없음).
+ * 지침이 0 인데 앞선 지침이 있으면 아직 읽지 않은 것이다.
+ */
+export function readingUsage(measure: number, last: number | null, multi: number, fixed: number): { measure: number; usage: number } {
+  if (fixed > 0) return { measure, usage: fixed };
+  if (last === null || (measure <= 0 && last > 0)) return { measure, usage: 0 };
+  return { measure, usage: calculateDifference(last, measure, multi) };
+}
+
 /** 1원 단위 절삭(10원 단위) + 천 단위 콤마. (Go: formatKoreanMoney) */
 export function formatKoreanMoney(amount: number): string {
   const truncated = Math.floor(amount / 10) * 10;

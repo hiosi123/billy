@@ -37,7 +37,7 @@ enum _View { upload, processing, result, review, statements }
 
 class _HomeScreenState extends State<HomeScreen> {
   static const _poll = Duration(seconds: 10);
-  static const _slow = Duration(minutes: 15);
+  static const _slow = Duration(minutes: 5);
   static const _maxPhotos = 20;
 
   late String _month;
@@ -45,11 +45,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Object? _error;
   MonthStatus? _status;
   PreviewV2? _preview;
+  LedgerV2? _ledger; // 지난 달까지의 미납
   bool _canRead = false; // 사진 읽는 작업이 준비된 서버인가
   List<ReadRequest> _requests = [];
   ReadDraft? _draft;
   int _uploading = 0; // 올리는 중인 사진 수
-  bool _forceReview = false; // 빠진 것이 있어도 금액을 보겠다고 했거나, 확정한 달을 다시 계산한다
+  bool _forceReview = false; // 확정한 달을 고친 값으로 다시 계산한다
   Timer? _timer;
   int _seq = 0;
   int _visit = 0; // 돌아올 때마다 올려 금액·명세서를 새로 불러온다
@@ -126,12 +127,14 @@ class _HomeScreenState extends State<HomeScreen> {
     // 안쪽 화면에서 돌아올 때 주소에 달이 없어도 보던 달로 돌아오게
     if (p.workingMonth != month) p.setWorkingMonth(month);
     try {
-      final (overview, preview, reads, handled) = await (
+      final (overview, preview, reads, handled, ledger) = await (
         p.api.getOverview(bid, count: 1, until: month),
         p.api.previewMonth(bid, month),
         // 읽기 기능이 아직 없는 서버여도 직접 입력은 된다
         p.api.getReadRequests(bid, month).then<({bool enabled, List<ReadRequest> requests})?>((r) => r).catchError((_) => null),
         ReadHandled.load(),
+        // 장부를 못 불러와도 이번 달 일은 된다
+        p.api.getLedger(bid).then<LedgerV2?>((r) => r).catchError((_) => null),
       ).wait;
       final status = overview.months.firstOrNull;
       final requests = reads?.requests ?? _requests;
@@ -162,6 +165,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _status = status;
         _preview = preview;
+        _ledger = ledger ?? _ledger;
         _requests = requests;
         if (reads != null) _canRead = reads.enabled;
         if (!identical(draft, _draft)) _setDraft(draft);
@@ -184,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static Object _firstError(ParallelWaitError e) {
     final errors = e.errors;
     final list = switch (errors) {
-      (final a, final b, final c, final d) => [a, b, c, d],
+      (final a, final b, final c, final d, final e) => [a, b, c, d, e],
       (final a, final b, final c) => [a, b, c],
       _ => const <Object?>[],
     };
@@ -198,30 +202,47 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _isSlow(ReadRequest r) => r.createdAt != null && DateTime.now().difference(r.createdAt!) > _slow;
 
-  /// 아직 없는 것 — 사람이 챙길 종이 단위로 말한다(칸 이름을 늘어놓지 않는다).
-  List<String> get _missing {
+  /// 한 달에 모아야 하는 것 — 사람이 챙길 종이 단위로(칸 이름을 늘어놓지 않는다).
+  List<_Paper> get _papers {
     final pv = _preview;
     if (pv == null) return const [];
-    final keys = [for (final i in pv.required) if ((i.value ?? 0) <= 0) i];
-    final left = pv.readingsTotal - pv.readingsEntered;
+    String? count(int entered, int total) => entered == 0 ? null : entered >= total ? '$total개 모두' : '$total개 중 $entered개';
+    _Paper reading(String name, ReadingSide side, [String? step]) => _Paper(name, side.done, side.entered > 0, count(side.entered, side.total), step: step);
+    _Paper? invoice(String name, String prefix, String costKey) {
+      final keys = [for (final i in pv.required) if (i.key.startsWith(prefix)) i];
+      if (keys.isEmpty) return null;
+      final has = [for (final i in keys) if ((i.value ?? 0) > 0) i];
+      final cost = has.where((i) => i.key == costKey).firstOrNull;
+      return _Paper(name, has.length == keys.length, has.isNotEmpty, cost != null ? wonText(cost.value!) : has.isEmpty ? null : '일부만 있음', step: 'invoice');
+    }
+
+    // 지난 기록이 없는 새 계량기는 전기·수도를 나눠 셀 수 없다 — 계량기 수로 본다
+    final split = pv.electricity.total + pv.water.total > 0;
+    final others = pv.electricity.done && pv.water.done && pv.readingsEntered < pv.readingsTotal;
     return [
-      if (keys.any((i) => i.key.startsWith('E_'))) '전기 고지서',
-      if (keys.any((i) => i.key.startsWith('W_'))) '수도 고지서',
-      for (final i in keys)
-        if (!i.key.startsWith('E_') && !i.key.startsWith('W_')) i.label,
-      if (pv.readingsTotal == 0) '계량기 등록' else if (pv.readingsEntered == 0) '검침' else if (left > 0) '검침 $left개',
+      if (pv.readingsTotal == 0)
+        const _Paper('계량기 등록', false, false, null, step: 'units')
+      else if (!split || others)
+        _Paper('검침', pv.readingsEntered >= pv.readingsTotal, pv.readingsEntered > 0, count(pv.readingsEntered, pv.readingsTotal))
+      else ...[
+        if (pv.electricity.total > 0) reading('전기 검침', pv.electricity),
+        if (pv.water.total > 0) reading('수도 검침', pv.water, 'water'),
+      ],
+      ?invoice('전기 고지서', 'E_', 'E_COST'),
+      ?invoice('수도 고지서', 'W_', 'W_TOTAL'),
+      for (final i in pv.required)
+        if (!i.key.startsWith('E_') && !i.key.startsWith('W_'))
+          _Paper(i.label, (i.value ?? 0) > 0, (i.value ?? 0) > 0, (i.value ?? 0) > 0 ? wonText(i.value!) : null, step: 'invoice'),
     ];
   }
 
-  bool get _started => (_preview?.readingsEntered ?? 0) > 0 && (_status?.inputsSaved ?? false);
-
   _View get _view {
     if (_uploading > 0) return _View.processing;
-    final settled = _status?.issued == true || _status?.legacyTotal != null || _missing.isEmpty;
+    final settled = _status?.issued == true || _status?.legacyTotal != null || _papers.every((p) => p.done);
     // 오래 답이 없는 요청이, 직접 입력해 끝낸 달을 가로막지 않게 한다
     if (_waiting.any((r) => !settled || !_isSlow(r))) return _View.processing;
     if (_draft != null) return _View.result;
-    if (_forceReview) return _View.review;
+    if (_forceReview && settled) return _View.review;
     if (_status?.issued == true) return _View.statements;
     return settled ? _View.review : _View.upload;
   }
@@ -231,7 +252,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _upload() async {
     final List<({String data, String media})> images;
     try {
-      images = await pickImagesBase64(maxWidth: 2400);
+      images = await pickImagesBase64(context);
     } catch (_) {
       if (mounted) showSnack(context, '사진을 가져오지 못했습니다. 사진 권한을 확인해 주세요', error: true);
       return;
@@ -258,9 +279,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _saveDraft() async {
     final d = _draft!;
-    final blank = [for (final v in d.values) if (v.missing) v.label];
-    if (blank.isNotEmpty) {
-      showSnack(context, '숫자를 넣어 주세요: ${blank.join(', ')}', error: true);
+    // 빈칸은 '아직 없음'이다 — 저장하지 않고 이번 달 화면에 남은 것으로 보인다
+    final bad = [for (final v in d.values) if (!v.blank && v.missing) v.label];
+    if (bad.isNotEmpty) {
+      showSnack(context, '숫자가 아닌 칸이 있습니다: ${bad.join(', ')}', error: true);
       return;
     }
     final doubtful = [for (final v in d.values) if (v.doubtful) '${v.label} ${v.ctl.text}'];
@@ -276,21 +298,23 @@ class _HomeScreenState extends State<HomeScreen> {
       if (d.invoices.isNotEmpty) {
         // 사진은 수도·전기를 함께 덮어쓰므로 이번에 안 올린 쪽은 저장된 것을 그대로 보낸다
         final now = await p.api.getMonthInputs(bid, month);
-        await p.api.saveMonthInputs(bid, month, {for (final e in d.invoices.entries) e.key: e.value.value!},
+        await p.api.saveMonthInputs(bid, month, {for (final e in d.invoices.entries) if (!e.value.blank) e.key: e.value.value!},
             waterPhoto: d.waterPhoto ?? now.waterPhoto, elecPhotos: d.electricityPhotos.isEmpty ? now.elecPhotos : d.electricityPhotos);
       }
       final failed = <String>[];
       for (final m in d.meters) {
+        final water = m.water?.value, electricity = m.electricity?.value;
+        if (water == null && electricity == null) continue;
         try {
           await p.api.insertMeasure({
             'BuildingId': m.room.buildingId,
             'FloorId': m.room.floorId,
             'RoomId': m.room.roomId,
-            'WaterMeasure': m.water?.value ?? 0,
-            'ElectricityMeasure': m.electricity?.value ?? 0,
+            'WaterMeasure': ?water,
+            'ElectricityMeasure': ?electricity,
             'ChargeMonth': month,
-            'WaterMeterPhoto': m.waterPhoto,
-            'ElectricityMeterPhoto': m.electricityPhoto,
+            'WaterMeterPhoto': ?m.waterPhoto,
+            'ElectricityMeterPhoto': ?m.electricityPhoto,
           });
         } catch (_) {
           failed.add(meterName(m.room));
@@ -301,6 +325,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
       await ReadHandled.add([for (final r in d.requests) r.id]);
+      if (mounted) showSnack(context, '저장했습니다');
       if (_status?.issued == true) _forceReview = true; // 확정한 뒤 고친 달은 다시 확정해야 명세서가 바뀐다
       await _load();
     } catch (e) {
@@ -316,7 +341,13 @@ class _HomeScreenState extends State<HomeScreen> {
     await _load();
   }
 
-  void _manual() => context.go('/b/${context.read<AppProvider>().buildingId}/settle/$_month');
+  /// 직접 넣거나 고치는 화면 — [step] 은 이번 달 줄이 가리키는 곳(없으면 검침).
+  void _manual([String? step]) {
+    final b = '/b/${context.read<AppProvider>().buildingId}';
+    context.go(step == 'units' ? '$b/settings/units' : '$b/settle/$_month${step == null ? '' : '?step=$step'}');
+  }
+
+  void _openLedger() => context.go('/b/${context.read<AppProvider>().buildingId}/ledger');
 
   // ── 화면 ─────────────────────────────────────────────────
 
@@ -327,13 +358,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final view = ready ? _view : null;
     return Scaffold(
       appBar: homeAppBar(context, actions: [
+        TextButton(onPressed: _openLedger, child: const Text('지난 달들')),
         if (view == _View.review || view == _View.statements)
           PopupMenuButton<VoidCallback>(
             tooltip: '더보기',
             onSelected: (f) => f(),
             itemBuilder: (_) => [
               if (_canRead) PopupMenuItem(value: _upload, child: const Text('사진 더 올리기')),
-              PopupMenuItem(value: _manual, child: const Text('직접 고치기')),
+              PopupMenuItem(value: () => _manual(), child: const Text('직접 고치기')),
               if (view == _View.statements) PopupMenuItem(value: () => setState(() => _forceReview = true), child: const Text('다시 계산하기')),
             ],
           ),
@@ -367,34 +399,64 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// 이번 달 — 들어온 것과 남은 것. 줄을 누르면 그 숫자를 보거나 고친다.
   Widget _uploadView() {
     final latest = _requests.firstOrNull;
     final failed = latest?.status == 'failed' ? latest!.error ?? '사진을 읽지 못했습니다' : null;
-    final some = _started || (_preview?.readingsEntered ?? 0) > 0 || (_status?.inputsSaved ?? false);
-    return _Moment(
-      title: failed != null
-          ? '사진을 다시 올려 주세요'
-          : _canRead
-              ? '사진을 올리세요'
-              : '숫자를 넣어 주세요',
-      body: failed ??
-          (some && _missing.isNotEmpty
-              ? '아직 없는 것: ${_missing.join(', ')}'
-              : _canRead
-                  ? '고지서, 검침표, 계량기 사진을 한꺼번에 올려도 됩니다.'
-                  : '검침과 고지서 금액을 넣으면 관리비가 계산됩니다.'),
-      action: _canRead
-          ? BottomAction(
-              label: '사진 올리기',
-              onPressed: _upload,
-              secondaryLabel: _started ? '이대로 금액 보기' : '직접 입력하기',
-              onSecondary: _started ? () => setState(() => _forceReview = true) : _manual)
-          : BottomAction(
-              label: '직접 입력하기',
-              onPressed: () async => _manual(),
-              secondaryLabel: _started ? '이대로 금액 보기' : null,
-              onSecondary: () => setState(() => _forceReview = true)),
-    );
+    final papers = _papers;
+    final left = [for (final p in papers) if (!p.done) p];
+    final fresh = papers.every((p) => !p.started);
+    final owed = (_ledger?.statements ?? const <UnitBill>[])
+        .where((s) => s.month.compareTo(_month) < 0)
+        .fold(0.0, (a, s) => a + s.unpaid);
+    final title = failed != null
+        ? '사진을 다시 올려 주세요'
+        : fresh
+            ? (_canRead ? '사진을 올리세요' : '숫자를 넣어 주세요')
+            : left.length == 1
+                ? '${left.first.name}만 남았습니다'
+                : '${left.length}가지 남았습니다';
+    return Column(children: [
+      Expanded(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.xl, BillySpace.gutter, BillySpace.xl),
+            children: [
+              ContentWidth(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text(keepAll(title), style: BillyText.display),
+                  const SizedBox(height: BillySpace.sm),
+                  Text(
+                      keepAll(failed ?? (_canRead ? '들어오는 대로 하나씩 올려도 되고, 모아서 한꺼번에 올려도 됩니다.' : '검침과 고지서 금액을 넣으면 관리비가 계산됩니다.')),
+                      style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
+                  const SizedBox(height: BillySpace.xl),
+                  for (final p in papers) _PaperRow(p, onTap: () => _manual(p.step)),
+                  if (owed > 0) ...[
+                    const SizedBox(height: BillySpace.xxl),
+                    BillyCard(
+                      onTap: _openLedger,
+                      child: Row(children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('지난 달까지 못 받은 돈', style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+                            Text(wonText(owed), style: BillyText.money(19)),
+                          ]),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
+                      ]),
+                    ),
+                  ],
+                ]),
+              ),
+            ],
+          ),
+        ),
+      ),
+      _canRead
+          ? BottomAction(label: '사진 올리기', onPressed: _upload)
+          : BottomAction(label: '직접 입력하기', onPressed: () async => _manual(left.firstOrNull?.step)),
+    ]);
   }
 
   Widget _processingView() {
@@ -408,17 +470,52 @@ class _HomeScreenState extends State<HomeScreen> {
           ? '사진 $count장을 올리고 있습니다.'
           : slow
               ? '평소보다 오래 걸립니다. 기다리거나 직접 입력할 수 있습니다.'
-              : '사진 $count장을 읽고 있습니다. 몇 분 걸리니 화면을 닫아도 됩니다.',
+              : '사진 $count장을 읽고 있습니다. 보통 1~2분 걸리고, 화면을 닫아도 됩니다.',
       action: _uploading > 0
           ? null
           : SafeArea(
               top: false,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: BillySpace.lg),
-                child: TextButton(onPressed: _manual, child: const Text('직접 입력하기')),
+                child: TextButton(onPressed: () => _manual(), child: const Text('직접 입력하기')),
               )),
     );
   }
+}
+
+/// 모아야 하는 종이 하나. [step] 은 직접 고치는 화면의 단계.
+class _Paper {
+  final String name;
+  final bool done;
+  final bool started;
+  final String? detail;
+  final String? step;
+  const _Paper(this.name, this.done, this.started, this.detail, {this.step});
+}
+
+class _PaperRow extends StatelessWidget {
+  final _Paper paper;
+  final VoidCallback onTap;
+  const _PaperRow(this.paper, {required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: BillyColors.border))),
+          child: Row(children: [
+            Icon(paper.done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                color: paper.done ? BillyColors.success : paper.started ? BillyColors.warning : BillyColors.textHint, size: 26),
+            const SizedBox(width: BillySpace.md),
+            Expanded(child: Text(paper.name, style: BillyText.subtitle)),
+            const SizedBox(width: BillySpace.sm),
+            Text(paper.detail ?? '아직 없음',
+                style: BillyText.body.copyWith(color: paper.done ? BillyColors.textPrimary : paper.started ? BillyColors.warning : BillyColors.textHint)),
+            const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
+          ]),
+        ),
+      );
 }
 
 /// 말 한마디와 단추 하나뿐인 화면.

@@ -240,6 +240,9 @@ class ApiService {
   Future<List<UnitBill>> getStatements(int buildingId, String month) async =>
       ((await _get('/buildings/$buildingId/months/$month/statements')) as List).map((e) => UnitBill.fromStatement(Map<String, dynamic>.from(e))).toList();
 
+  Future<LedgerV2> getLedger(int buildingId) async =>
+      LedgerV2.fromJson(Map<String, dynamic>.from(await _get('/buildings/$buildingId/ledger')));
+
   Future<List<int>> statementsXlsx(int buildingId, String month) async {
     final res = await http.get(_uri('/buildings/$buildingId/months/$month/statements.xlsx'), headers: _h).timeout(_timeout);
     if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;

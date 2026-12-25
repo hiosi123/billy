@@ -8,6 +8,7 @@ class ReadRequest {
   final List<String> leftovers;
   final List<String> problems;
   final List<String> warnings;
+  final List<String> unchecked; // 사진에 근거가 안 보여 검산하지 못한 것(틀렸다는 뜻은 아니다)
   final String? error;
   final DateTime? createdAt;
 
@@ -20,6 +21,7 @@ class ReadRequest {
     this.leftovers = const [],
     this.problems = const [],
     this.warnings = const [],
+    this.unchecked = const [],
     this.error,
     this.createdAt,
   });
@@ -47,7 +49,8 @@ class ReadRequest {
         for (final l in _list(answer['leftovers']).map(_map))
           [l['label'], l['value'], if (l['note'] != null) '(${l['note']})'].where((v) => v != null && '$v'.isNotEmpty).join(' '),
       ],
-      problems: [..._strings(checks['problems']), for (final s in _strings(checks['skipped'])) '$s: 사진에 근거가 없어 검산하지 못했습니다'],
+      problems: _strings(checks['problems']),
+      unchecked: _strings(checks['skipped']),
       warnings: _strings(checks['warnings']),
       error: j['error']?.toString(),
       createdAt: DateTime.tryParse('${j['createdAt']}')?.toLocal(),

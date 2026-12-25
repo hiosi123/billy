@@ -34,7 +34,8 @@ void main() {
     expect(r.photoUrl(3), null);
     expect(r.readings.single.value, 7628.71);
     expect(r.leftovers.single, '지하 5014.57 (빌리에 없는 계량기)');
-    expect(r.problems.length, 2);
+    expect(r.problems, ['가']);
+    expect(r.unchecked, ['수도 지침 차이']);
     expect(r.warnings, ['나']);
   });
 }

@@ -21,23 +21,31 @@ ReadDraft draft(List<ReadRequest> requests, {Map<String, double> inputs = const 
     ReadDraft.from(requests: requests, required: required, savedInputs: inputs, rooms: rooms, bills: bills, lastBills: last);
 
 void main() {
-  test('전기만 읽었는데 수도 계량기도 있으면, 수도 칸을 비운 채 묻는다(빈칸이 0 으로 저장되지 않게)', () {
+  test('전기만 읽었으면 수도는 묻지도 보내지도 않는다(읽는 날이 다르다)', () {
     final d = draft([
       ReadRequest(id: 1, status: 'done', photos: const ['p'], readings: [read(1, 'electricity', 120)]),
     ], last: [bill(1, water: 50, electricity: 100)]);
-    expect([for (final v in d.values) v.label], ['고려-1 전기', '고려-1 수도']);
-    expect(d.toCheck.single.label, '고려-1 수도');
-    expect(d.toCheck.single.missing, true);
+    expect([for (final v in d.values) v.label], ['고려-1 전기']);
+    expect(d.toCheck, isEmpty);
+    expect(d.meters.single.water, null);
+    expect(d.meters.single.electricityPhoto, 'p');
+    expect(d.values.single.usage, 20);
   });
 
-  test('수도가 이미 저장돼 있으면 묻지 않고 저장값과 사진을 함께 보낸다', () {
-    final d = draft([
-      ReadRequest(id: 1, status: 'done', photos: const ['p'], readings: [read(1, 'electricity', 120)]),
-    ], bills: [bill(1, water: 55)], last: [bill(1, water: 50, electricity: 100)]);
-    expect([for (final v in d.values) v.label], ['고려-1 전기']);
-    expect(d.meters.single.water!.value, 55);
-    expect(d.meters.single.waterPhoto, 'old-w1');
-    expect(d.meters.single.electricityPhoto, 'p');
+  test('검침표에서 빠진 계량기는 빈칸으로 묻는다. 저장돼 있거나 고정 사용량이면 묻지 않는다', () {
+    final many = [
+      for (var i = 1; i <= 6; i++) Room.fromJson({'roomId': i, 'measureMachine': '계량기$i', 'strictWater': i == 6 ? 4 : 0}),
+    ];
+    final d = ReadDraft.from(
+      requests: [ReadRequest(id: 1, status: 'done', photos: const ['p'], readings: [for (var i = 1; i <= 3; i++) read(i, 'water', 60)])],
+      required: required,
+      savedInputs: const {},
+      rooms: many,
+      bills: [bill(5, water: 55)],
+      lastBills: [for (var i = 1; i <= 6; i++) bill(i, water: 50, electricity: 100)],
+    );
+    expect([for (final v in d.toCheck) v.label], ['계량기4 수도']);
+    expect(d.toCheck.single.blank, true);
   });
 
   test('나눠 올린 것은 합치고 같은 칸은 나중 사진이 이긴다', () {

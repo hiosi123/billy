@@ -15,17 +15,19 @@ import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import 'settle_screen.dart' show SettleDraft;
 
-/// 검침 직접 입력. 호실별로 계량기를 묶어 보여 주고, 저장 전에 빈칸·소수점·감소를 확인한다.
+/// 검침 직접 입력. 종이 한 장(전기 또는 수도)만큼만 보이고, 저장 전에 소수점·감소를 확인한다.
 class ReadingsStep extends StatefulWidget {
   final String month;
+  final bool water; // 수도를 넣는다(아니면 전기) — 종이가 따로라 한 번에 한쪽만 보인다
   final VoidCallback onNext;
-  const ReadingsStep({super.key, required this.month, required this.onNext});
+  const ReadingsStep({super.key, required this.month, required this.water, required this.onNext});
 
   @override
   State<ReadingsStep> createState() => _ReadingsStepState();
 }
 
 class _ReadingsStepState extends State<ReadingsStep> {
+  bool _showHidden = false;
   bool _loading = true; // 첫 프레임부터 스피너(컨트롤러가 생기기 전에 카드를 그리지 않게)
   // 그 달을 불러오지 못함 — 이때는 카드를 숨기고 저장을 막는다. 실패한 채로 두면
   // 이전 달 숫자가 새 달 이름으로 저장됐다(2026-11 점검에서 재현).
@@ -161,16 +163,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
 
   bool get _ready => !_loading && !_loadFailed;
 
-  /// 지난달 지침이 있는데 이번 달 칸이 빈 항목('수도'/'전기').
-  /// 빈칸은 0 으로 저장되고, 서버는 0 을 '계량기가 한 바퀴 돈 것'으로 읽어 가짜 사용량을 만든다.
-  List<String> _blankFields(Room r) {
-    final last = _lastByRoom[r.roomId];
-    return [
-      if (_parse(_water[r.roomId]) == null && (last?.waterMeasure ?? 0) > 0) '수도',
-      if (_parse(_elec[r.roomId]) == null && (last?.electricityMeasure ?? 0) > 0) '전기',
-    ];
-  }
-
   /// 콤마가 섞여 있어도 안전하게 파싱(빈칸이면 null).
   double? _parse(TextEditingController? c) {
     final t = c?.text.replaceAll(',', '').trim() ?? '';
@@ -223,9 +215,9 @@ class _ReadingsStepState extends State<ReadingsStep> {
       'BuildingId': room.buildingId,
       'FloorId': room.floorId,
       'RoomId': room.roomId,
-      // 빈칸은 계량기가 없는 칸뿐이다(_blankFields 가 지난달 값이 있는 빈칸을 미리 막는다)
-      'WaterMeasure': _parse(_water[room.roomId]) ?? 0,
-      'ElectricityMeasure': _parse(_elec[room.roomId]) ?? 0,
+      // 전기와 수도는 따로 들어온다 — 빈칸은 보내지 않는다(서버가 '아직 없음'으로 둔다)
+      'WaterMeasure': ?_parse(_water[room.roomId]),
+      'ElectricityMeasure': ?_parse(_elec[room.roomId]),
       'ChargeMonth': month,
       'WaterMeterPhoto': waterUrl,
       'ElectricityMeterPhoto': elecUrl,
@@ -326,7 +318,7 @@ class _ReadingsStepState extends State<ReadingsStep> {
     if (mounted) setState(() {});
   }
 
-  /// 입력된 모든 호실을 한 번에 저장(일괄 저장). 빈칸이 있는 계량기는 빼고 알려 준다.
+  /// 입력된 모든 호실을 한 번에 저장(일괄 저장). 빈칸은 저장하지 않는다.
   Future<void> _saveAll() async {
     if (_saving) return;
     final p = context.read<AppProvider>();
@@ -341,22 +333,9 @@ class _ReadingsStepState extends State<ReadingsStep> {
       showSnack(context, '숫자가 아닌 지침이 있습니다: ${invalid.join(', ')}', error: true);
       return;
     }
-    final entered = p.rooms
-        .where((r) => _parse(_water[r.roomId]) != null || _parse(_elec[r.roomId]) != null)
-        .toList();
-    final blocked = <String>[];
-    final targets = <Room>[];
-    for (final r in entered) {
-      final blanks = _blankFields(r);
-      if (blanks.isEmpty) {
-        targets.add(r);
-      } else {
-        blocked.add('${meterName(r)}(${blanks.join('·')})');
-      }
-    }
+    final targets = [for (final r in p.rooms) if (_parse(_water[r.roomId]) != null || _parse(_elec[r.roomId]) != null) r];
     if (targets.isEmpty) {
-      showSnack(context, blocked.isEmpty ? '입력된 검침값이 없습니다' : '빈칸이 있어 저장하지 않았습니다: ${blocked.join(', ')}',
-          error: true);
+      showSnack(context, '입력된 검침값이 없습니다', error: true);
       return;
     }
     if (!await _confirmReadings(targets) || !mounted) return;
@@ -380,32 +359,38 @@ class _ReadingsStepState extends State<ReadingsStep> {
       if (mounted) setState(() => _saving = false);
     }
     if (mounted) {
-      final notes = [
-        if (failed.isNotEmpty) '실패: ${failed.join(', ')}',
-        if (blocked.isNotEmpty) '빈칸이라 저장 안 함: ${blocked.join(', ')}',
-      ];
-      showSnack(
-        context,
-        notes.isEmpty ? '$ok개 계량기 일괄 저장 완료' : '$ok개 저장 · ${notes.join(' · ')}',
-        error: notes.isNotEmpty,
-      );
+      showSnack(context, failed.isEmpty ? '계량기 $ok개를 저장했습니다' : '$ok개 저장 · 실패: ${failed.join(', ')}', error: failed.isNotEmpty);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.watch<AppProvider>();
-    final roomById = {for (final r in p.rooms) r.roomId: r};
-    // 호실별로 계량기를 묶는다(호실 순서 = 서버 순서). 호실에 안 묶인 계량기는 맨 뒤 '기타'.
-    final grouped = <(String, List<Room>, bool)>[]; // (제목, 계량기, 호실에 안 묶인 것)
-    final seen = <int>{};
-    for (final u in p.units) {
-      final rs = [for (final m in u.meters) if (roomById[m.roomId] != null) roomById[m.roomId]!];
-      seen.addAll(rs.map((r) => r.roomId));
-      if (rs.isNotEmpty) grouped.add((u.title, rs, false));
+    final water = widget.water;
+    // 지난 지침이 있거나 이미 넣은 계량기만. 이쪽 계량기가 없거나 고정 사용량인 곳은 아래에 접어 둔다.
+    bool hasMeter(Room r) {
+      final last = _lastByRoom[r.roomId];
+      if ((water ? r.strictWater : r.strictElectricity) > 0) return false;
+      if ((_base[r.roomId] ?? ('', '')) case final b when (water ? b.$1 : b.$2).isNotEmpty) return true;
+      return last == null || (water ? last.waterMeasure : last.electricityMeasure) > 0;
     }
-    final rest = p.rooms.where((r) => !seen.contains(r.roomId)).toList();
-    if (rest.isNotEmpty) grouped.add(('기타 계량기', rest, true));
+
+    final shown = [for (final r in p.rooms) if (hasMeter(r)) r];
+    final hidden = [for (final r in p.rooms) if (!hasMeter(r)) r];
+    Widget field(Room r) {
+      final last = _lastByRoom[r.roomId];
+      return _ReadingField(
+        key: ValueKey('${r.roomId}-$water'),
+        name: meterName(r),
+        controller: _ctl(water ? _water : _elec, r.roomId),
+        // 서버는 전기 사용량에 계량기 배수를 곱해 저장한다
+        multiply: !water && r.measureMultiply > 0 ? r.measureMultiply : 1,
+        fixedUsage: water ? r.strictWater : r.strictElectricity,
+        last: water ? last?.waterMeasure : last?.electricityMeasure,
+        lastUsage: water ? last?.waterUsage : last?.electricityUsage,
+        photo: _photos['${r.roomId}-${water ? 'water' : 'electricity'}'],
+      );
+    }
 
     return Column(
       children: [
@@ -423,24 +408,17 @@ class _ReadingsStepState extends State<ReadingsStep> {
                       ErrorBanner(message: '이 달 검침을 불러오지 못했습니다. 불러온 뒤에 입력·저장할 수 있습니다.', onRetry: _load)
                     else if (p.rooms.isEmpty)
                       const EmptyView(icon: Icons.meeting_room_outlined, message: '계량기가 없습니다.\n설정 › 호실에서 먼저 등록해 주세요.')
-                    else
-                      for (final g in grouped) ...[
+                    else ...[
+                      for (final r in shown) field(r),
+                      if (hidden.isNotEmpty && !_showHidden)
                         Padding(
-                          padding: const EdgeInsets.only(top: BillySpace.xl, bottom: BillySpace.sm),
-                          child: Text(g.$1, style: BillyText.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          padding: const EdgeInsets.only(top: BillySpace.md),
+                          child: TextButton(
+                              onPressed: () => setState(() => _showHidden = true),
+                              child: Text('${water ? '수도' : '전기'}를 따로 읽지 않는 계량기 ${hidden.length}개')),
                         ),
-                        for (final r in g.$2)
-                          _MeterFields(
-                            room: r,
-                            // 호실 제목이 위에 있으니 계량기가 하나면 이름을 되풀이하지 않는다
-                            title: g.$3 ? '${r.roomNumber} ${meterName(r)}' : g.$2.length > 1 ? meterName(r) : null,
-                            last: _lastByRoom[r.roomId],
-                            waterCtl: _ctl(_water, r.roomId),
-                            elecCtl: _ctl(_elec, r.roomId),
-                            waterPhoto: _photos['${r.roomId}-water'],
-                            elecPhoto: _photos['${r.roomId}-electricity'],
-                          ),
-                      ],
+                      if (_showHidden) for (final r in hidden) field(r),
+                    ],
                   ],
                 ),
               ),
@@ -448,7 +426,7 @@ class _ReadingsStepState extends State<ReadingsStep> {
           ),
         ),
         BottomAction(
-          label: '저장하고 고지서로',
+          label: '저장',
           // 저장이 막히면(빈칸 등) 넘어가지 않는다
           onPressed: !_ready
               ? null
@@ -465,57 +443,9 @@ class _ReadingsStepState extends State<ReadingsStep> {
   }
 }
 
-/// 계량기 하나 — 전기·수도 지침 두 칸.
-class _MeterFields extends StatelessWidget {
-  final Room room;
-  final String? title;
-  final BillInfo? last;
-  final TextEditingController waterCtl;
-  final TextEditingController elecCtl;
-  final BillPhoto? waterPhoto;
-  final BillPhoto? elecPhoto;
-
-  const _MeterFields({
-    required this.room,
-    required this.title,
-    required this.last,
-    required this.waterCtl,
-    required this.elecCtl,
-    required this.waterPhoto,
-    required this.elecPhoto,
-  });
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: BillySpace.lg),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (title != null) Padding(padding: const EdgeInsets.only(bottom: BillySpace.sm), child: Text(title!, style: BillyText.captionStrong)),
-          _ReadingField(
-            label: '전기',
-            controller: elecCtl,
-            // 서버는 전기 사용량에 계량기 배수를 곱해 저장한다
-            multiply: room.measureMultiply > 0 ? room.measureMultiply : 1,
-            fixedUsage: room.strictElectricity,
-            last: last?.electricityMeasure,
-            lastUsage: last?.electricityUsage,
-            photo: elecPhoto,
-          ),
-          const SizedBox(height: BillySpace.md),
-          _ReadingField(
-            label: '수도',
-            controller: waterCtl,
-            fixedUsage: room.strictWater,
-            last: last?.waterMeasure,
-            lastUsage: last?.waterUsage,
-            photo: waterPhoto,
-          ),
-        ]),
-      );
-}
-
 /// 지침 한 칸 — 아래 한 줄에 지난달 지침과 이번 사용량, 이상하면 그 까닭만 보인다.
 class _ReadingField extends StatelessWidget {
-  final String label;
+  final String name;
   final TextEditingController controller;
   final double multiply; // 계량기 배수(사용량 = 지침 차 × 배수)
   final double fixedUsage; // 고정 사용량(호실 설정, 0 이면 없음) — 있으면 서버가 지침과 상관없이 이 값을 쓴다
@@ -523,7 +453,8 @@ class _ReadingField extends StatelessWidget {
   final double? lastUsage;
   final BillPhoto? photo;
   const _ReadingField({
-    required this.label,
+    super.key,
+    required this.name,
     required this.controller,
     this.multiply = 1,
     this.fixedUsage = 0,
@@ -560,21 +491,40 @@ class _ReadingField extends StatelessWidget {
             if (hasLast) '지난달 ${num2(last)}',
             if (fixedUsage > 0) '고정 사용량 ${num2(fixedUsage)}' else if (usage != null && usage >= 0 && fix == null) '사용량 ${num2(usage)}',
           ];
-          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(
-              controller: controller,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              textInputAction: TextInputAction.next,
-              style: BillyText.money(17),
-              decoration: InputDecoration(
-                labelText: label,
-                helperText: hints.isEmpty ? null : hints.join(' · '),
-              ),
-            ),
-            if (warning != null) Text(keepAll(warning), style: BillyText.caption.copyWith(color: BillyColors.warning)),
-            if (fix != null) TextButton(onPressed: () => controller.text = plainReading(fix), child: Text('${num2(fix)}(으)로 고치기')),
-            if (photo != null) TextButton(onPressed: () => _showPhotoDialog(context, photo!), child: const Text('사진 보기')),
-          ]);
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: BillySpace.sm),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: BillyColors.border))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(name, style: BillyText.body),
+                    for (final h in hints) Text(h, style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+                  ]),
+                ),
+                const SizedBox(width: BillySpace.md),
+                SizedBox(
+                  width: 156,
+                  child: MergeSemantics(
+                    child: Semantics(
+                      label: name,
+                      child: TextField(
+                        controller: controller,
+                        textAlign: TextAlign.right,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        textInputAction: TextInputAction.next,
+                        style: BillyText.money(17),
+                        decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14)),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+              if (warning != null) Text(keepAll(warning), style: BillyText.caption.copyWith(color: BillyColors.warning)),
+              if (fix != null) TextButton(onPressed: () => controller.text = plainReading(fix), child: Text('${num2(fix)}(으)로 고치기')),
+              if (photo != null) TextButton(onPressed: () => _showPhotoDialog(context, photo!), child: const Text('사진 보기')),
+            ]),
+          );
         },
       );
 }

@@ -99,6 +99,12 @@ export class BillingController {
     return this.months.overview(buildingId, count ? parseInt(count, 10) || 6 : 6, until);
   }
 
+  /** 장부 — 모든 달의 명세서·입금과 호실별 사용량. */
+  @Get('buildings/:buildingId/ledger')
+  ledger(@Param('buildingId', ParseIntPipe) buildingId: number) {
+    return this.months.ledger(buildingId);
+  }
+
   @Get('buildings/:buildingId/months/:month/inputs')
   inputs(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string) {
     return this.months.getInputsForView(buildingId, month);
