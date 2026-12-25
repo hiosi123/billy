@@ -39,6 +39,15 @@ export interface LegacySheetRow {
    * 없던 때는 전기 소계가 보이는 줄의 합보다 2,500원 커서 입점주 문의가 왔다(2026-12).
    */
   extraElectricityLine?: { label: string; amount: number };
+  /** 검침현황 칸. 없으면 비워 둔다 — 양식에 0 이 박혀 있어 모든 호실이 지침 0·사용량 0 으로 나갔다(2026-12). */
+  meters?: { electricity: MeterCells; water: MeterCells };
+}
+
+/** 검침현황 한 줄(당월지침·전월지침·사용량). 계량기가 여럿이면 지침을 한 줄에 하나씩 적는다. */
+export interface MeterCells {
+  now: number[];
+  before: number[];
+  usage: number | null;
 }
 
 const TEMPLATE_PATH = path.join(process.cwd(), 'excel', 'bill.xlsx');
@@ -46,6 +55,8 @@ const TEMPLATE_SHEET = 'bill';
 /** 양식 왼쪽 고지서 칸의 마지막 열(K). 끼우는 줄은 이 칸에만 넣는다 — 가운데 검침·오른쪽 통지서는 줄 모양 그대로. */
 const LEFT_LAST_COL = 11;
 /** 끼우는 줄의 자리: 이 값이 든 칸(전력기금 금액)의 바로 아래 줄. */
+/** 양식의 검침현황 칸 — [당월지침, 전월지침, 사용량]. */
+const METER_CELLS = { electricity: ['N24', 'P24', 'R24'], water: ['N25', 'P25', 'R25'] } as const;
 const INSERT_AFTER_PLACEHOLDER = '(ElectricityCostFund)';
 
 @Injectable()
@@ -179,6 +190,7 @@ export class ExcelService {
         ? { label: row.extraElectricityLine.label, value: this.money(row.extraElectricityLine.amount, 1) }
         : undefined;
       this.cloneSheet(wb, template, sheetName, replacements, text, extra);
+      this.fillMeters(wb.getWorksheet(sheetName)!, row.meters);
     }
 
     // 템플릿 시트는 결과물에서 제거 (placeholder 노출 방지)
@@ -187,6 +199,25 @@ export class ExcelService {
     const buffer = Buffer.from((await wb.xlsx.writeBuffer()) as ArrayBuffer);
     const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
     return { buffer, filename: `bills_${ts}.xlsx` };
+  }
+
+  /** 검침현황 칸 채우기. 모르는 값은 0 이 아니라 빈칸으로 둔다. */
+  private fillMeters(ws: ExcelJS.Worksheet, meters: LegacySheetRow['meters']): void {
+    const fmt = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    for (const type of ['electricity', 'water'] as const) {
+      const m = meters?.[type];
+      const texts = [m?.now ?? [], m?.before ?? [], m?.usage == null ? [] : [m.usage]].map((v) => v.map(fmt).join('\n'));
+      const lines = Math.max(m?.now.length ?? 0, 1);
+      METER_CELLS[type].forEach((ref, i) => {
+        const cell = ws.getCell(ref);
+        cell.value = texts[i] || null;
+        // 계량기가 여럿이면 줄을 바꿔 적는다(한 줄에 이으면 글씨가 너무 작아진다)
+        cell.alignment = { ...cell.alignment, wrapText: lines > 1, shrinkToFit: lines === 1 };
+        if (lines > 1) cell.font = { ...cell.font, size: 11 };
+      });
+      const row = ws.getRow(Number(METER_CELLS[type][0].slice(1)));
+      if (lines > 1) row.height = Math.max(row.height ?? 0, lines * 15);
+    }
   }
 
   /** 날짜/금액 placeholder → 실제 문자열 맵 구성. */

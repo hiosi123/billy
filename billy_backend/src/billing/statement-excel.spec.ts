@@ -227,3 +227,27 @@ describe('payables — 앱이 보여 주는 납부 금액', () => {
     });
   });
 });
+
+describe('명세서 — 검침현황 칸', () => {
+  const render = async (meters?: any) => {
+    const { bills, input } = MONTHS['202609'];
+    const result = computePlan(legacyV1Plan(GOLDEN_FEES), toEngineInput(BUILDING_ROOMS, bills, input, GOLDEN_BASE_COST));
+    const row = { ...toLegacyRow(asStatement(result.units[0], 'end') as any, 0.02, 10), meters };
+    const { buffer } = await new ExcelService(null as any, null as any).renderLegacyTemplate([row], LEGACY_TEMPLATE_TEXT);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer as any);
+    return ['N24', 'P24', 'R24', 'N25', 'P25', 'R25'].map((c) => wb.worksheets[0].getCell(c).value);
+  };
+
+  it('지침과 사용량을 적고, 계량기가 여럿이면 한 줄에 하나씩, 고정 사용량은 사용량만 적는다', async () => {
+    const cells = await render({
+      electricity: { now: [12127, 43074], before: [12097.9, 41009.2], usage: 2093.9 },
+      water: { now: [], before: [], usage: 4 },
+    });
+    expect(cells).toEqual(['12,127\n43,074', '12,097.9\n41,009.2', '2,093.9', null, null, '4']);
+  });
+
+  it('값을 모르면 0 이 아니라 빈칸', async () => {
+    expect(await render()).toEqual([null, null, null, null, null, null]);
+  });
+});

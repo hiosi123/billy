@@ -24,10 +24,11 @@ class DraftValue {
   /// 읽은 값에 붙은 서버 점검 말. 값을 고치면 더는 맞지 않아 보이지 않는다.
   final List<String> notes;
   final String? photoUrl;
+  final Rect? box; // 사진에서 이 값이 적힌 자리
   final TextEditingController ctl = TextEditingController();
   late final String _initial;
 
-  DraftValue({required this.label, required this.unit, this.read, this.saved, this.last, this.lastUsage, this.multiply = 1, this.notes = const [], this.photoUrl}) {
+  DraftValue({required this.label, required this.unit, this.read, this.saved, this.last, this.lastUsage, this.multiply = 1, this.notes = const [], this.photoUrl, this.box}) {
     final v = read ?? saved;
     _initial = v == null ? '' : num2(v);
     ctl.text = _initial;
@@ -121,13 +122,18 @@ class ReadDraft {
       if (kind == 'water' && keys.isNotEmpty) keys.add('W_USAGE');
       for (final key in keys) {
         num? read;
-        for (final (_, inv) in reads) {
-          read = inv.values[key] ?? read;
+        (String, Rect)? place;
+        for (final (r, inv) in reads) {
+          if (inv.values[key] == null) continue;
+          read = inv.values[key];
+          final area = inv.areas[key];
+          final url = r.photoUrl(area?.$1);
+          place = area == null || url == null ? null : (url, area.$2);
         }
         final std = inputLabels[key];
         final input = required.where((i) => i.key == key).firstOrNull;
         final saved = savedInputs[key] ?? 0;
-        invoices[key] = DraftValue(label: std?.$1 ?? input?.label ?? key, unit: std?.$2 ?? input?.unit ?? '', read: read?.toDouble(), saved: saved > 0 ? saved : null);
+        invoices[key] = DraftValue(label: std?.$1 ?? input?.label ?? key, unit: std?.$2 ?? input?.unit ?? '', read: read?.toDouble(), saved: saved > 0 ? saved : null, photoUrl: place?.$1, box: place?.$2);
       }
       for (final (r, inv) in reads) {
         final urls = [for (final n in inv.photos) if (r.photoUrl(n) != null) r.photoUrl(n)!];
@@ -175,6 +181,7 @@ class ReadDraft {
           multiply: type == 'electricity' && room.measureMultiply > 0 ? room.measureMultiply : 1,
           notes: hit == null ? const [] : notesFor(hit.$1, label),
           photoUrl: hit?.$1.photoUrl(hit.$2.photo),
+          box: hit?.$2.box,
         );
       }
 

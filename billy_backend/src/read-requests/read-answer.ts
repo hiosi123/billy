@@ -9,11 +9,16 @@ const MAX_TEXT = 200;
 /** 사용량이 지난달의 이 배수를 넘으면 사람이 한 번 더 보게 한다. */
 const USAGE_JUMP = 3;
 
+/** 사진 안의 자리 — 왼쪽 위 x · y, 너비 · 높이를 사진 크기에 대한 비율(0~1)로. */
+export type Box = [number, number, number, number];
+
 export interface InvoiceAnswer {
   values: ReadNumbers;
   evidence: ReadNumbers;
   /** 이 고지서가 찍힌 사진 번호(1부터). 화면이 그달 고지서 사진으로 보관한다. */
   photos: number[];
+  /** 값이 적힌 자리(칸 키 → 사진 번호와 자리). 화면이 그 칸만 크게 보여 준다. */
+  areas: Record<string, { photo: number; box: Box }>;
 }
 
 export interface MeterReading {
@@ -24,6 +29,8 @@ export interface MeterReading {
   before: number | null;
   /** 이 값을 읽은 사진 번호(1부터). */
   photo: number | null;
+  /** 이 값이 적힌 자리. 모르면 null — 화면은 사진 전체를 보여 준다. */
+  box: Box | null;
   /** 글씨가 겹치거나 흐려 사람이 꼭 봐야 하는 칸. */
   unsure: boolean;
   note: string | null;
@@ -71,6 +78,7 @@ export function parseAnswer(raw: Record<string, unknown>, meters: MeterInfo[], p
     return {
       values: pick(READ_SPECS[kind].values, v.values),
       evidence: pick(READ_SPECS[kind].evidence, isObject(v.evidence) ? v.evidence : {}),
+      areas: areas(v.areas, READ_SPECS[kind].values, photoCount),
       photos: (Array.isArray(v.photos) ? v.photos : []).map((n) => photo(n, `invoices.${kind}.photos`)).filter((n) => n !== null),
     };
   };
@@ -88,6 +96,7 @@ export function parseAnswer(raw: Record<string, unknown>, meters: MeterInfo[], p
       value,
       before: measure(r.before, `${at}.before`),
       photo: photo(r.photo, `${at}.photo`),
+      box: box(r.box),
       unsure: r.unsure === true,
       note: text(r.note),
     };
@@ -173,6 +182,26 @@ export function suggestReading(value: number, last: number): number | null {
 }
 
 const fmt = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 3 });
+/** 자리는 보기 편하라고 받는 것이라, 모양이 틀리면 답 전체를 물리지 않고 버린다. */
+function box(v: unknown): Box | null {
+  if (!Array.isArray(v) || v.length !== 4 || !v.every((n) => typeof n === 'number' && n >= 0 && n <= 1)) return null;
+  const [x, y, w, h] = v as Box;
+  return w > 0 && h > 0 && x + w <= 1.001 && y + h <= 1.001 ? [x, y, w, h] : null;
+}
+
+function areas(v: unknown, fields: ReadField[], photoCount: number): InvoiceAnswer['areas'] {
+  const out: InvoiceAnswer['areas'] = {};
+  if (!isObject(v)) return out;
+  for (const { key } of fields) {
+    const a = v[key];
+    if (!isObject(a)) continue;
+    const at = box(a.box);
+    const no = a.photo as number;
+    if (at && Number.isInteger(no) && no >= 1 && no <= photoCount) out[key] = { photo: no, box: at };
+  }
+  return out;
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, MAX_TEXT) : null);
 

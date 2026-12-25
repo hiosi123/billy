@@ -48,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
   LedgerV2? _ledger; // 지난 달까지의 미납
   bool _canRead = false; // 사진 읽는 작업이 준비된 서버인가
   List<ReadRequest> _requests = [];
+  Set<int> _handled = {}; // 이 기기에서 이미 처리한 요청
   ReadDraft? _draft;
   int _uploading = 0; // 올리는 중인 사진 수
   bool _forceReview = false; // 확정한 달을 고친 값으로 다시 계산한다
@@ -167,6 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _preview = preview;
         _ledger = ledger ?? _ledger;
         _requests = requests;
+        _handled = handled;
         if (reads != null) _canRead = reads.enabled;
         if (!identical(draft, _draft)) _setDraft(draft);
         _error = null;
@@ -199,6 +201,28 @@ class _HomeScreenState extends State<HomeScreen> {
   // ── 무엇을 보일까 ─────────────────────────────────────────
 
   List<ReadRequest> get _waiting => [for (final r in _requests) if (r.waiting) r];
+
+  /// 가장 최근 요청을 못 읽었는데 아직 아무 말도 안 한 것 — 확정 전후 화면에서는 이 알림이 없으면 조용히 지나간다.
+  ReadRequest? get _failedRead {
+    final r = _requests.firstOrNull;
+    if (r == null || r.status != 'failed' || _handled.contains(r.id)) return null;
+    // 그 뒤에 확정했으면 지난 일이다
+    final issuedAt = DateTime.tryParse(_status?.statements?.issuedAt ?? '');
+    return issuedAt == null || (r.createdAt?.isAfter(issuedAt) ?? true) ? r : null;
+  }
+
+  /// 확정한 명세서의 금액이 지금 저장된 숫자로 계산한 금액과 다르다(확정 뒤에 지침·고지서를 고치고 다시 확정하지 않은 달).
+  bool get _stale {
+    final pv = _preview;
+    if (_status?.statements?.savedSinceIssue != true || pv == null || pv.hasErrors || pv.units.isEmpty) return false;
+    final issued = {for (final s in _ledger?.statements ?? const <UnitBill>[]) if (s.month == _month) s.unitNumber: s.due.round()};
+    return issued.isNotEmpty && pv.units.any((u) => issued[u.unitNumber] != u.due.round());
+  }
+
+  Future<void> _dismiss(ReadRequest r) async {
+    await ReadHandled.add([r.id]);
+    if (mounted) setState(() => _handled = {..._handled, r.id});
+  }
 
   bool _isSlow(ReadRequest r) => r.createdAt != null && DateTime.now().difference(r.createdAt!) > _slow;
 
@@ -390,6 +414,15 @@ class _HomeScreenState extends State<HomeScreen> {
             child: MonthStepper(month: _month, onChanged: _uploading > 0 ? (_) {} : _goMonth),
           ),
         ),
+        if (view == _View.review || view == _View.statements) ...[
+          if (_failedRead case final r?)
+            _Notice('사진을 읽지 못했습니다. ${r.error ?? ''}', action: '다시 올리기', onAction: () async {
+              await _dismiss(r);
+              await _upload();
+            }, onClose: () => _dismiss(r)),
+          if (view == _View.statements && _stale)
+            _Notice('확정한 뒤에 숫자가 바뀌었습니다. 다시 확정해야 명세서에 들어갑니다.', action: '다시 계산하기', onAction: () => setState(() => _forceReview = true)),
+        ],
         Expanded(
           child: _loading
               ? const LoadingView()
@@ -485,6 +518,32 @@ class _HomeScreenState extends State<HomeScreen> {
               )),
     );
   }
+}
+
+/// 화면 위 알림 한 줄 — 그냥 지나치면 금액이 틀리는 일에만 쓴다.
+class _Notice extends StatelessWidget {
+  final String text;
+  final String action;
+  final VoidCallback onAction;
+  final VoidCallback? onClose;
+  const _Notice(this.text, {required this.action, required this.onAction, this.onClose});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(sidePadding(context), BillySpace.sm, sidePadding(context), 0),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(BillySpace.lg, BillySpace.md, BillySpace.sm, BillySpace.xs),
+          decoration: BoxDecoration(color: BillyColors.surfaceAlt, borderRadius: BorderRadius.circular(BillyRadius.md)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(keepAll(text.trim()), style: BillyText.body.copyWith(color: BillyColors.warning)),
+            Wrap(alignment: WrapAlignment.end, children: [
+              if (onClose != null)
+                TextButton(onPressed: onClose, style: TextButton.styleFrom(foregroundColor: BillyColors.textSecondary), child: const Text('닫기')),
+              TextButton(onPressed: onAction, child: Text(action)),
+            ]),
+          ]),
+        ),
+      );
 }
 
 /// 모아야 하는 종이 하나. [step] 은 직접 고치는 화면의 단계.

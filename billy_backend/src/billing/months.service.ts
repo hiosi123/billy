@@ -491,12 +491,19 @@ export class MonthsService {
        FROM statements WHERE building_id = $1 AND charge_month = ANY($2) GROUP BY 1`,
       [buildingId, months],
     );
+    // 확정한 뒤에 지침이나 고지서 금액을 다시 저장한 달 — 명세서가 옛 숫자일 수 있다
+    const touched = await this.dataSource.query(
+      `SELECT s.charge_month FROM (SELECT charge_month, MAX(issued_at) AS at FROM statements WHERE building_id = $1 AND charge_month = ANY($2) GROUP BY 1) s
+       WHERE EXISTS (SELECT 1 FROM bills b WHERE b.building_id = $1 AND b.charge_month = s.charge_month AND b.updated_at > s.at)
+          OR EXISTS (SELECT 1 FROM month_inputs m WHERE m.building_id = $1 AND m.charge_month = s.charge_month AND m.updated_at > s.at)`,
+      [buildingId, months],
+    );
     const legacy = await this.dataSource.query(
       'SELECT charge_month, COUNT(*)::int AS n, SUM(total_cost) AS total FROM bill_histories WHERE building_id = $1 AND charge_month = ANY($2) GROUP BY 1',
       [buildingId, months],
     );
     const by = (rows: any[]) => new Map<string, any>(rows.map((r) => [r.charge_month, r]));
-    const b = by(bills), i = by(inputs), s = by(st), l = by(legacy);
+    const b = by(bills), i = by(inputs), s = by(st), l = by(legacy), t = by(touched);
     return {
       meters,
       months: months.map((m) => ({
@@ -504,7 +511,7 @@ export class MonthsService {
         readings: { entered: b.get(m)?.n ?? 0, total: meters },
         inputsSaved: i.has(m),
         statements: s.has(m)
-          ? { count: s.get(m).n, total: num(s.get(m).total), paidCount: s.get(m).paid_n, paidAmount: num(s.get(m).paid), issuedAt: s.get(m).at }
+          ? { count: s.get(m).n, total: num(s.get(m).total), paidCount: s.get(m).paid_n, paidAmount: num(s.get(m).paid), issuedAt: s.get(m).at, savedSinceIssue: t.has(m) }
           : null,
         legacyHistory: l.has(m) ? { count: l.get(m).n, total: num(l.get(m).total) } : null,
       })),

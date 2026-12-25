@@ -45,4 +45,11 @@ void main() {
     expect(rolloverUsage(7293.23, 5, 25), closeTo(67794.25, 1e-6)); // (10000 − 7293.23 + 5) × 25
     expect(rolloverUsage(9990, 5, 25), 375); // ×25 계량기 9990→5 = 15 × 25
   });
+
+  test('맨 앞자리를 안 적은 지침도 되짚는다', () {
+    expect(suggestReadingFix(14765.4, 112643.9), 114765.4);
+    expect(suggestReadingFix(121270, 12097.9), closeTo(12127, 1e-9));
+    expect(suggestReadingFix(2630, 2633), isNull); // 한두 칸 적은 것은 되짚을 수 없다
+    expect(suggestReadingFix(12127, 12097.9), isNull);
+  });
 }
