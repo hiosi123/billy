@@ -6,6 +6,7 @@ import '../../app/shell.dart';
 import '../../app/text_size.dart';
 import '../../providers/app_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/privacy_link.dart';
 import '../../widgets/ui.dart';
 
 /// 설정 — 처음 한 번 맞춰 두면 매달 볼 일이 없는 것들.
@@ -51,6 +52,7 @@ class SettingsScreen extends StatelessWidget {
                   style: TextButton.styleFrom(foregroundColor: BillyColors.textSecondary),
                   child: const Text('로그아웃'),
                 ),
+                const PrivacyLink(),
                 Center(child: Text('Billy${_build.isEmpty ? '' : ' · 빌드 $_build'}', style: BillyText.caption.copyWith(color: BillyColors.textHint))),
               ],
             ),
