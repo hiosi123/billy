@@ -1,5 +1,6 @@
-export const READ_KINDS = ['water', 'electricity'] as const;
-export type ReadKind = (typeof READ_KINDS)[number];
+export const UTILITIES = ['water', 'electricity'] as const;
+export type Utility = (typeof UTILITIES)[number];
+export const UTILITY_KO: Record<Utility, string> = { water: '수도', electricity: '전기' };
 
 export interface ReadField {
   key: string;
@@ -18,7 +19,7 @@ export interface ReadSpec {
 /** 음수로 적히는 칸(원단위절사·정산). 나머지는 고지서에 적힌 대로 0 이상. */
 export const SIGNED_KEYS = new Set(['adjust', 'rounding']);
 
-export const READ_SPECS: Record<ReadKind, ReadSpec> = {
+export const READ_SPECS: Record<Utility, ReadSpec> = {
   water: {
     values: [
       { key: 'W_SUPPLY', label: '상수도 요금', where: "'상수도' 열의 '사용요금' 행. 맨 아래 '계' 행이 아니다" },

@@ -185,6 +185,19 @@ CREATE INDEX IF NOT EXISTS idx_read_requests_open ON read_requests(request_id) W
 CREATE UNIQUE INDEX IF NOT EXISTS uq_read_requests_open ON read_requests(building_id, charge_month, kind) WHERE status IN ('queued', 'reading');
 `;
 
+/**
+ * 고지서·검침표·계량기 사진을 한 요청으로 받는다. 종류는 루틴이 사진을 보고 정하므로 kind 는 늘 'any' 다.
+ * hint 는 화면이 이미 아는 것(어느 계량기 칸에서 찍었는지), fired_at 은 클라우드 작업을 깨운 때.
+ * 호실마다 따로 찍은 계량기 사진이 서로를 취소하지 않게 '끝나지 않은 요청은 하나' 제한을 없앤다.
+ */
+const m007 = `
+ALTER TABLE read_requests ALTER COLUMN kind SET DEFAULT 'any';
+ALTER TABLE read_requests ADD COLUMN IF NOT EXISTS hint JSONB;
+ALTER TABLE read_requests ADD COLUMN IF NOT EXISTS fired_at TIMESTAMPTZ;
+ALTER TABLE read_requests ADD COLUMN IF NOT EXISTS fire_count INT NOT NULL DEFAULT 0;
+DROP INDEX IF EXISTS uq_read_requests_open;
+`;
+
 export const MIGRATIONS: SqlMigration[] = [
   { name: '001_additive', sql: m001 },
   { name: '002_calc_inputs', sql: m002 },
@@ -192,4 +205,5 @@ export const MIGRATIONS: SqlMigration[] = [
   { name: '004_v2_core', sql: m004 },
   { name: '005_account', sql: m005 },
   { name: '006_read_requests', sql: m006 },
+  { name: '007_read_any_photo', sql: m007 },
 ];
