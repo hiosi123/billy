@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../models/v2.dart';
 import '../theme/app_theme.dart';
 import '../utils/format.dart';
+import 'common.dart' show AsyncButton;
 
 /// v2 공통 부품. 색·글자·간격은 theme 토큰만 쓴다.
 
@@ -33,7 +34,7 @@ class MoneyText extends StatelessWidget {
 
 String wonText(num v) => '${_won.format(v.round())}원';
 
-/// 흰 카드.
+/// 옅은 회색 묶음. 테두리·그림자는 쓰지 않는다.
 class BillyCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -45,11 +46,8 @@ class BillyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final content = Padding(padding: padding, child: child);
     return Material(
-      color: color ?? BillyColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BillyRadius.lg),
-        side: const BorderSide(color: BillyColors.border),
-      ),
+      color: color ?? BillyColors.surfaceAlt,
+      borderRadius: BorderRadius.circular(BillyRadius.lg),
       clipBehavior: Clip.antiAlias,
       child: onTap == null ? content : InkWell(onTap: onTap, child: content),
     );
@@ -96,14 +94,6 @@ Color toneColor(Tone t) => switch (t) {
       Tone.info => BillyColors.primary,
       Tone.neutral => BillyColors.textSecondary,
     };
-Color toneSoft(Tone t) => switch (t) {
-      Tone.ok => BillyColors.successSoft,
-      Tone.warn => BillyColors.warningSoft,
-      Tone.error => BillyColors.errorSoft,
-      Tone.info => BillyColors.primarySoft,
-      Tone.neutral => BillyColors.surfaceAlt,
-    };
-
 /// 상태 칩(완료·필요·오류).
 class StatusChip extends StatelessWidget {
   final String label;
@@ -116,7 +106,7 @@ class StatusChip extends StatelessWidget {
     final c = toneColor(tone);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: toneSoft(tone), borderRadius: BorderRadius.circular(BillyRadius.sm)),
+      decoration: BoxDecoration(color: BillyColors.surfaceAlt, borderRadius: BorderRadius.circular(BillyRadius.sm)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -145,7 +135,7 @@ class IssueList extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: BillySpace.sm),
             padding: const EdgeInsets.all(BillySpace.md),
             decoration: BoxDecoration(
-              color: i.error ? BillyColors.errorSoft : BillyColors.warningSoft,
+              color: i.error ? BillyColors.errorSoft : BillyColors.surfaceAlt,
               borderRadius: BorderRadius.circular(BillyRadius.md),
             ),
             child: Row(
@@ -182,13 +172,7 @@ class MonthStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: BillyColors.surface,
-        borderRadius: BorderRadius.circular(BillyRadius.md),
-        border: Border.all(color: BillyColors.border),
-      ),
-      child: Row(
+    return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
@@ -208,7 +192,6 @@ class MonthStepper extends StatelessWidget {
             icon: const Icon(Icons.chevron_right_rounded),
           ),
         ],
-      ),
     );
   }
 }
@@ -261,33 +244,33 @@ String monthLabel(String yyyymm) => '${chargeMonthLabel(yyyymm)}분';
 /// 'YYYYMM' → '9월분'
 String shortMonth(String yyyymm) => yyyymm.length == 6 ? '${int.parse(yyyymm.substring(4, 6))}월분' : yyyymm;
 
-/// 화면 아래 고정 버튼 바(폰에서 저장 버튼이 목록 위로 사라지지 않게).
-class StickyActionBar extends StatelessWidget {
-  final List<Widget> children;
-  final Widget? leading;
-  const StickyActionBar({super.key, required this.children, this.leading});
+/// 화면 아래 고정 단추 — 화면마다 할 일은 하나라 채운 단추도 하나다. 덜 쓰는 길은 그 아래 글자 단추로.
+class BottomAction extends StatelessWidget {
+  final String label;
+
+  /// null 이면 누를 수 없다.
+  final Future<void> Function()? onPressed;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
+  const BottomAction({super.key, required this.label, required this.onPressed, this.secondaryLabel, this.onSecondary});
 
   @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: BillyColors.surface,
-      elevation: 0,
-      child: Container(
-        decoration: const BoxDecoration(border: Border(top: BorderSide(color: BillyColors.border))),
-        padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.md, BillySpace.gutter, BillySpace.md),
-        child: SafeArea(
-          top: false,
-          child: Row(
-            children: [
-              if (leading != null) Expanded(child: leading!) else const Spacer(),
-              const SizedBox(width: BillySpace.md),
-              ...children.expand((w) => [w, const SizedBox(width: BillySpace.sm)]).toList()..removeLast(),
-            ],
+  Widget build(BuildContext context) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(BillySpace.xl, BillySpace.sm, BillySpace.xl, BillySpace.lg),
+          child: ContentWidth(
+            max: BillySpace.maxContent,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              AsyncButton(label: label, onPressed: onPressed),
+              if (secondaryLabel != null) ...[
+                const SizedBox(height: BillySpace.xs),
+                TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
+              ],
+            ]),
           ),
         ),
-      ),
-    );
-  }
+      );
 }
 
 /// 이름을 그대로 입력해야 지워지는 삭제 확인(한 번 눌러 실수로 지우지 않게).

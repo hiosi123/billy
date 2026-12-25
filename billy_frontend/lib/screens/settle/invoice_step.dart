@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/bill_photo.dart';
 import '../../models/plan.dart';
-import '../../models/read_request.dart';
 import '../../models/v2.dart';
 import '../../providers/app_provider.dart';
 import '../../services/api_service.dart';
@@ -12,10 +11,9 @@ import '../../utils/format.dart';
 import '../../utils/image_pick.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
-import 'photo_read_card.dart';
 import 'settle_screen.dart' show SettleDraft;
 
-/// 정산 2단계 — 고지서 금액. 요금표가 요구하는 칸만 나온다(항목을 바꾸면 칸도 바뀐다).
+/// 고지서 금액 직접 입력. 요금표가 요구하는 칸만 나온다(항목을 바꾸면 칸도 바뀐다).
 /// 고지서 사진을 올리면 AI 가 금액을 읽어 채우고, 사진은 그달에 보관된다.
 class InvoiceStep extends StatefulWidget {
   final String month;
@@ -49,18 +47,15 @@ class _InvoiceStepState extends State<InvoiceStep> {
   List<_DirectSection> _direct = [];
   BillPhoto? _waterPhoto;
   final List<BillPhoto> _elecPhotos = [];
-  /// 올린 사진에서 채운 고지서 사진이 아직 저장되지 않았다(이미 S3 에 있어 base64 로는 알 수 없다).
-  bool _photosFilled = false;
   /// 고친 게 있나 — 칸 글이 저장된 값과 다르거나, 찍은 고지서 사진이 아직 안 올라갔다.
   /// (예전엔 칸을 누르기만 해도 '고침'이 돼 빈 달에 0이 저장되고 '입력됨'으로 보였다)
   bool get _dirty =>
-      _photosFilled || _allFields.any((f) => f.ctl.text != f.saved) || _waterPhoto?.base64 != null || _elecPhotos.any((ph) => ph.base64 != null);
+      _allFields.any((f) => f.ctl.text != f.saved) || _waterPhoto?.base64 != null || _elecPhotos.any((ph) => ph.base64 != null);
 
   void _markSaved() {
     for (final f in _allFields) {
       f.saved = f.ctl.text;
     }
-    _photosFilled = false;
   }
 
   @override
@@ -76,7 +71,6 @@ class _InvoiceStepState extends State<InvoiceStep> {
         }
         _waterPhoto = _waterPhoto?.base64 != null ? null : _waterPhoto;
         _elecPhotos.removeWhere((ph) => ph.base64 != null);
-        _photosFilled = false;
       },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
@@ -154,7 +148,6 @@ class _InvoiceStepState extends State<InvoiceStep> {
       setState(() {
         _fields = fields;
         _direct = direct;
-        _photosFilled = false;
         _waterPhoto = (inputs.waterPhoto?.isNotEmpty ?? false) ? BillPhoto.fromStored(inputs.waterPhoto!) : null;
         _elecPhotos
           ..clear()
@@ -223,44 +216,6 @@ class _InvoiceStepState extends State<InvoiceStep> {
   Future<void> _saveAndNext() async {
     if (_dirty && !await _save(quiet: true)) return;
     widget.onNext();
-  }
-
-  // ── 올린 사진에서 읽은 금액 채우기 ──
-  /// 읽은 값 가운데 이 요금표가 받는 칸.
-  List<(_Field, num)> _readable(ReadRequest r) => [
-        for (final inv in r.invoices.values)
-          for (final e in inv.values.entries)
-            for (final f in _fields)
-              if (f.key == e.key) (f, e.value),
-      ];
-
-  /// 저장은 하지 않는다 — 사람이 확인하고 '저장'을 누른다.
-  void _fillFrom(ReadRequest r) {
-    if (_loading || _error != null) return;
-    final list = _readable(r);
-    List<BillPhoto> photosOf(String kind) => [
-          for (final n in r.invoices[kind]?.photos ?? const <int>[])
-            if (r.photoUrl(n) != null) BillPhoto(url: r.photoUrl(n)),
-        ];
-    var changed = 0;
-    setState(() {
-      for (final (f, v) in list) {
-        final before = _parse(f.ctl);
-        if (before != null && before != v) changed++;
-        f.ctl.text = f.unit == '원' ? money(v) : num2(v);
-      }
-      final water = photosOf('water');
-      if (water.isNotEmpty) _waterPhoto = water.first;
-      final elec = photosOf('electricity');
-      if (elec.isNotEmpty) {
-        _elecPhotos
-          ..clear()
-          ..addAll(elec);
-      }
-      _photosFilled = _photosFilled || water.isNotEmpty || elec.isNotEmpty;
-    });
-    final note = changed > 0 ? ' 원래 있던 값과 다른 칸이 $changed곳 있습니다.' : '';
-    showSnack(context, '고지서 ${list.length}칸을 채웠습니다.$note 확인한 뒤 저장해 주세요');
   }
 
   // ── 고지서 사진 → AI 인식(기존 API) ──
@@ -336,7 +291,6 @@ class _InvoiceStepState extends State<InvoiceStep> {
             padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.md, BillySpace.gutter, BillySpace.xl),
             children: [
               ContentWidth(
-                max: 760,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -345,65 +299,27 @@ class _InvoiceStepState extends State<InvoiceStep> {
                     else if (_error != null)
                       ErrorBanner(message: '이 달 입력값을 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
                     else ...[
+                      if (_fields.isEmpty && _direct.isEmpty) const EmptyView(icon: Icons.description_outlined, message: '이 요금표는 매달 넣을 고지서 금액이 없습니다'),
+                      for (final f in _fields) Padding(padding: const EdgeInsets.only(top: BillySpace.md), child: _input(f)),
                       if (hasElec || hasWater)
-                        PhotoReadCard(
-                          month: widget.month,
-                          countFor: (r) => _readable(r).length,
-                          onFill: _fillFrom,
-                          elsewhere: '이 사진에는 고지서 금액이 없습니다. 검침값은 앞 단계에서 채울 수 있습니다.',
+                        Padding(
+                          padding: const EdgeInsets.only(top: BillySpace.lg),
+                          child: Wrap(spacing: BillySpace.sm, runSpacing: BillySpace.sm, children: [
+                            if (hasElec) AsyncButton(label: '전기 고지서 읽기', icon: Icons.photo_camera_outlined, outlined: true, onPressed: _readElec),
+                            if (hasWater) AsyncButton(label: '수도 고지서 읽기', icon: Icons.photo_camera_outlined, outlined: true, onPressed: _readWater),
+                          ]),
                         ),
-                      if (hasElec || hasWater)
-                        BillyCard(
-                          color: BillyColors.primarySoft,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(children: [
-                                const Icon(Icons.auto_awesome_rounded, size: 18, color: BillyColors.primary),
-                                const SizedBox(width: BillySpace.sm),
-                                Expanded(child: Text(keepAll('고지서 사진을 올리면 AI 가 금액을 읽어 채웁니다'), style: BillyText.captionStrong.copyWith(color: BillyColors.primaryDark))),
-                              ]),
-                              const SizedBox(height: BillySpace.md),
-                              Wrap(
-                                spacing: BillySpace.sm,
-                                runSpacing: BillySpace.sm,
-                                children: [
-                                  if (hasElec)
-                                    SizedBox(height: 44, child: AsyncButton(label: '전기 고지서', icon: Icons.photo_camera_rounded, color: BillyColors.electricity, onPressed: _readElec)),
-                                  if (hasWater)
-                                    SizedBox(height: 44, child: AsyncButton(label: '수도 고지서', icon: Icons.photo_camera_rounded, color: BillyColors.water, onPressed: _readWater)),
-                                ],
-                              ),
-                              if (_waterPhoto != null || _elecPhotos.isNotEmpty) ...[
-                                const SizedBox(height: BillySpace.md),
-                                Wrap(spacing: BillySpace.sm, runSpacing: BillySpace.sm, children: [
-                                  for (final ph in _elecPhotos) _Thumb(label: '전기', photo: ph, color: BillyColors.electricity),
-                                  if (_waterPhoto != null) _Thumb(label: '수도', photo: _waterPhoto!, color: BillyColors.water),
-                                ]),
-                              ],
-                            ],
-                          ),
-                        ),
-                      SectionTitle('고지서 금액', subtitle: _fields.isEmpty ? '이 요금표는 매달 넣을 고지서 금액이 없습니다' : '고지서에 적힌 그대로 넣어 주세요'),
-                      if (_fields.isNotEmpty)
-                        BillyCard(
-                          child: LayoutBuilder(builder: (context, c) {
-                            final cols = c.maxWidth >= 520 ? 2 : 1;
-                            final w = (c.maxWidth - (cols - 1) * BillySpace.md) / cols;
-                            return Wrap(
-                              spacing: BillySpace.md,
-                              runSpacing: BillySpace.md,
-                              children: [for (final f in _fields) SizedBox(width: w, child: _input(f))],
-                            );
-                          }),
+                      if (_waterPhoto != null || _elecPhotos.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: BillySpace.md),
+                          child: Wrap(spacing: BillySpace.sm, runSpacing: BillySpace.sm, children: [
+                            for (final ph in _elecPhotos) _Thumb(label: '전기', photo: ph),
+                            if (_waterPhoto != null) _Thumb(label: '수도', photo: _waterPhoto!),
+                          ]),
                         ),
                       for (final d in _direct) ...[
                         SectionTitle(d.item.label, subtitle: '그달 호실별로 직접 넣는 금액'),
-                        BillyCard(
-                          child: Column(children: [
-                            for (final r in d.rows) Padding(padding: const EdgeInsets.only(bottom: BillySpace.sm), child: _input(r.$2)),
-                          ]),
-                        ),
+                        for (final r in d.rows) Padding(padding: const EdgeInsets.only(top: BillySpace.md), child: _input(r.$2)),
                       ],
                     ],
                   ],
@@ -412,12 +328,7 @@ class _InvoiceStepState extends State<InvoiceStep> {
             ],
           ),
         ),
-        StickyActionBar(
-          children: [
-            SizedBox(height: 46, child: AsyncButton(label: '저장', icon: Icons.save_rounded, onPressed: () async => _save())),
-            SizedBox(height: 46, child: AsyncButton(label: '다음: 검토', onPressed: _saveAndNext)),
-          ],
-        ),
+        BottomAction(label: '저장하고 금액 보기', onPressed: _loading || _error != null ? null : _saveAndNext),
       ],
     );
   }
@@ -426,7 +337,7 @@ class _InvoiceStepState extends State<InvoiceStep> {
         controller: f.ctl,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         textInputAction: TextInputAction.next,
-        style: BillyText.money(16, weight: FontWeight.w400),
+        style: BillyText.money(17),
         decoration: InputDecoration(labelText: f.label, suffixText: f.unit),
       );
 }
@@ -434,8 +345,7 @@ class _InvoiceStepState extends State<InvoiceStep> {
 class _Thumb extends StatelessWidget {
   final String label;
   final BillPhoto photo;
-  final Color color;
-  const _Thumb({required this.label, required this.photo, required this.color});
+  const _Thumb({required this.label, required this.photo});
 
   @override
   Widget build(BuildContext context) {
@@ -459,7 +369,7 @@ class _Thumb extends StatelessWidget {
             child: Container(
               color: BillyColors.scrim,
               padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Text(label, textAlign: TextAlign.center, style: BillyText.tiny.copyWith(color: color == BillyColors.water ? BillyColors.onDark : BillyColors.onDark)),
+              child: Text(label, textAlign: TextAlign.center, style: BillyText.tiny.copyWith(color: BillyColors.onDark)),
             ),
           ),
         ]),

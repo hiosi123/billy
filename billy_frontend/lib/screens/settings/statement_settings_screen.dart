@@ -113,7 +113,6 @@ class _StatementSettingsScreenState extends State<StatementSettingsScreen> {
         padding: const EdgeInsets.all(BillySpace.gutter),
         children: [
           ContentWidth(
-            max: 720,
             child: _error != null
                 ? ErrorBanner(message: '설정을 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
                 : _s == null

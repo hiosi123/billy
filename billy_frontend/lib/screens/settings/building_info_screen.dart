@@ -63,7 +63,6 @@ class _BuildingInfoScreenState extends State<BuildingInfoScreen> {
         padding: const EdgeInsets.all(BillySpace.gutter),
         children: [
           ContentWidth(
-            max: 640,
             child: BillyCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

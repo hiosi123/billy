@@ -7,17 +7,16 @@ import '../../providers/app_provider.dart';
 import '../../services/api_service.dart';
 import '../../models/bill.dart';
 import '../../models/bill_photo.dart';
-import '../../models/read_request.dart';
+import '../../models/read_draft.dart' show meterName;
 import '../../models/room.dart';
 import '../../utils/format.dart';
 import '../../utils/image_pick.dart';
 import '../../utils/meter_check.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
-import 'photo_read_card.dart';
 import 'settle_screen.dart' show SettleDraft;
 
-/// 정산 1단계 — 검침. 호실별로 계량기를 묶어 보여 주고, 저장 전에 빈칸·소수점·감소를 확인한다.
+/// 검침 직접 입력. 호실별로 계량기를 묶어 보여 주고, 저장 전에 빈칸·소수점·감소를 확인한다.
 class ReadingsStep extends StatefulWidget {
   final String month;
   final VoidCallback onNext;
@@ -35,7 +34,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
   int _loadSeq = 0; // 늦게 도착한 이전 달 응답을 버리기 위한 순번
   Map<int, BillInfo> _byRoom = {}; // roomId -> 이번달 청구
   Map<int, BillInfo> _lastByRoom = {}; // roomId -> 지난달 청구(검침값·사용량)
-  Map<int, BillInfo> _last2ByRoom = {}; // roomId -> 지지난달 청구(오차범위 비교용)
   final Map<int, TextEditingController> _water = {};
   final Map<int, TextEditingController> _elec = {};
   // 촬영/저장 사진. 키: 'roomId-water' | 'roomId-electricity'. 저장 시 S3 URL로 갱신.
@@ -126,7 +124,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
       _loadFailed = false;
       _byRoom = {};
       _lastByRoom = {};
-      _last2ByRoom = {};
       _photos.clear();
       _base = {};
       for (final c in [..._water.values, ..._elec.values]) {
@@ -135,16 +132,13 @@ class _ReadingsStepState extends State<ReadingsStep> {
     });
     try {
       final prev1 = _prevMonth(month);
-      final prev2 = _prevMonth(prev1);
       final results = await Future.wait([
         p.api.getBillsByCondition(month: month, buildingId: buildingId),
         p.api.getBillsByCondition(month: prev1, buildingId: buildingId),
-        p.api.getBillsByCondition(month: prev2, buildingId: buildingId),
       ]);
       if (!mounted || seq != _loadSeq) return; // 그새 달·건물이 바뀌었으면 버린다
       _byRoom = {for (final i in results[0]) i.roomId: i};
       _lastByRoom = {for (final i in results[1]) i.roomId: i};
-      _last2ByRoom = {for (final i in results[2]) i.roomId: i};
       for (final r in p.rooms) {
         final info = _byRoom[r.roomId];
         _ctl(_water, r.roomId).text = info != null && info.waterMeasure > 0 ? num2(info.waterMeasure) : '';
@@ -167,9 +161,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
   }
 
   bool get _ready => !_loading && !_loadFailed;
-
-  /// 계량기 표시 이름 — 같은 호수에 계량기가 여럿이면 계량기 명칭(천리안안과-1)으로 구분한다.
-  static String _meterName(Room r) => r.measureMachine.isNotEmpty ? r.measureMachine : r.roomName;
 
   /// 지난달 지침이 있는데 이번 달 칸이 빈 항목('수도'/'전기').
   /// 빈칸은 0 으로 저장되고, 서버는 0 을 '계량기가 한 바퀴 돈 것'으로 읽어 가짜 사용량을 만든다.
@@ -198,15 +189,12 @@ class _ReadingsStepState extends State<ReadingsStep> {
     final p = context.read<AppProvider>();
     final buildingId = p.building!.buildingId;
     final prev1 = _prevMonth(widget.month);
-    final prev2 = _prevMonth(prev1);
     final results = await Future.wait([
       p.api.getBillsByCondition(month: widget.month, buildingId: buildingId),
       p.api.getBillsByCondition(month: prev1, buildingId: buildingId),
-      p.api.getBillsByCondition(month: prev2, buildingId: buildingId),
     ]);
     _byRoom = {for (final i in results[0]) i.roomId: i};
     _lastByRoom = {for (final i in results[1]) i.roomId: i};
-    _last2ByRoom = {for (final i in results[2]) i.roomId: i};
   }
 
   /// 저장 직후 "해당 호실만" 서버값으로 동기화. 나머지 호실의 미저장 입력은 보존된다.
@@ -260,9 +248,9 @@ class _ReadingsStepState extends State<ReadingsStep> {
         if (ctl == null || reading == null) continue;
         final fix = suggestDecimalFix(reading, lastReading);
         if (fix != null) {
-          decimals.add(_DecimalSuspect('${_meterName(r)} $kind', ctl, reading, fix));
+          decimals.add(_DecimalSuspect('${meterName(r)} $kind', ctl, reading, fix));
         } else if (lastReading != null && lastReading > 0 && reading < lastReading) {
-          decreases.add(_Decrease('${_meterName(r)} $kind', lastReading, reading, rolloverUsage(lastReading, reading, multi)));
+          decreases.add(_Decrease('${meterName(r)} $kind', lastReading, reading, rolloverUsage(lastReading, reading, multi)));
         }
       }
     }
@@ -323,45 +311,8 @@ class _ReadingsStepState extends State<ReadingsStep> {
     return choice != null;
   }
 
-  /// 단일 호실 저장 — 저장 후 그 호실만 동기화하므로 다른 입력칸은 그대로 유지된다.
   /// 저장 중이면 true — 그동안 단계·탭을 옮기지 않게 한다(옮기면 남은 계량기 저장이 조용히 실패했다).
   bool _saving = false;
-
-  Future<void> _save(Room room) async {
-    final month = widget.month;
-    if (!_ready || _saving) {
-      if (!_ready) showSnack(context, '이 달 검침을 불러온 뒤에 저장해주세요', error: true);
-      return;
-    }
-    final bad = _badFields(room);
-    if (bad.isNotEmpty) {
-      showSnack(context, '${_meterName(room)}: ${bad.join('·')} 지침이 숫자가 아닙니다. 숫자만 넣어 주세요(예: 53206.8)', error: true);
-      return;
-    }
-    if (_parse(_water[room.roomId]) == null && _parse(_elec[room.roomId]) == null) {
-      showSnack(context, '검침값을 입력해주세요', error: true);
-      return;
-    }
-    final blanks = _blankFields(room);
-    if (blanks.isNotEmpty) {
-      showSnack(context, '${_meterName(room)}: ${blanks.join('·')} 지침이 비어 있습니다. 빈칸은 0으로 저장돼 사용량이 크게 잘못 계산됩니다.',
-          error: true);
-      return;
-    }
-    if (!await _confirmReadings([room]) || !mounted) return;
-    final api = context.read<AppProvider>().api;
-    setState(() => _saving = true);
-    try {
-      await _persist(room, month, api);
-      if (!mounted) return;
-      await _refreshAfterSave([room.roomId]);
-      if (mounted) showSnack(context, '${_meterName(room)} 검침 저장 완료');
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e), error: true);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
 
   /// 저장한 계량기만 서버값으로 맞춘다. 다시 불러오기가 실패해도 저장은 됐으니 그 칸은 '저장됨'으로 둔다
   /// (옛 값으로 덮어써 방금 넣은 숫자가 사라지지 않게).
@@ -386,7 +337,7 @@ class _ReadingsStepState extends State<ReadingsStep> {
       showSnack(context, '이 달 검침을 불러온 뒤에 저장해주세요', error: true);
       return;
     }
-    final invalid = [for (final r in p.rooms) if (_badFields(r).isNotEmpty) '${_meterName(r)}(${_badFields(r).join('·')})'];
+    final invalid = [for (final r in p.rooms) if (_badFields(r).isNotEmpty) '${meterName(r)}(${_badFields(r).join('·')})'];
     if (invalid.isNotEmpty) {
       showSnack(context, '숫자가 아닌 지침이 있습니다: ${invalid.join(', ')}', error: true);
       return;
@@ -401,7 +352,7 @@ class _ReadingsStepState extends State<ReadingsStep> {
       if (blanks.isEmpty) {
         targets.add(r);
       } else {
-        blocked.add('${_meterName(r)}(${blanks.join('·')})');
+        blocked.add('${meterName(r)}(${blanks.join('·')})');
       }
     }
     if (targets.isEmpty) {
@@ -421,7 +372,7 @@ class _ReadingsStepState extends State<ReadingsStep> {
           ok++;
           saved.add(r.roomId);
         } catch (_) {
-          failed.add(_meterName(r));
+          failed.add(meterName(r));
         }
       }
       if (!mounted) return;
@@ -440,31 +391,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
         error: notes.isNotEmpty,
       );
     }
-  }
-
-  /// 올린 사진에서 읽은 지침 중 이 건물 계량기 것.
-  List<MeterRead> _readable(ReadRequest r) {
-    final ids = {for (final room in context.read<AppProvider>().rooms) room.roomId};
-    return [for (final m in r.readings) if (ids.contains(m.meterId)) m];
-  }
-
-  /// 읽은 지침을 칸에 넣는다. 저장은 하지 않는다 — 사람이 확인하고 '모두 저장'을 누른다.
-  void _fillFrom(ReadRequest r) {
-    if (!_ready || _saving) return;
-    final list = _readable(r);
-    var changed = 0;
-    setState(() {
-      for (final m in list) {
-        final ctl = _ctl(m.type == 'water' ? _water : _elec, m.meterId);
-        final text = num2(m.value);
-        if (ctl.text.trim().isNotEmpty && _parse(ctl) != m.value) changed++;
-        ctl.text = text;
-        final url = r.photoUrl(m.photo);
-        if (url != null) _photos['${m.meterId}-${m.type}'] = BillPhoto(url: url);
-      }
-    });
-    final note = changed > 0 ? ' 원래 있던 값과 다른 칸이 $changed곳 있습니다.' : '';
-    showSnack(context, '지침 ${list.length}칸을 채웠습니다.$note 확인한 뒤 저장해 주세요');
   }
 
   /// 계량기 사진 촬영/선택 → AI OCR → 지침 필드 자동 입력 + 사진 보존(화면 확인용).
@@ -500,73 +426,48 @@ class _ReadingsStepState extends State<ReadingsStep> {
     final p = context.watch<AppProvider>();
     final roomById = {for (final r in p.rooms) r.roomId: r};
     // 호실별로 계량기를 묶는다(호실 순서 = 서버 순서). 호실에 안 묶인 계량기는 맨 뒤 '기타'.
-    final grouped = <(String, double?, List<Room>, bool)>[]; // (제목, 면적, 계량기, 호실에 안 묶인 것)
+    final grouped = <(String, List<Room>, bool)>[]; // (제목, 계량기, 호실에 안 묶인 것)
     final seen = <int>{};
     for (final u in p.units) {
       final rs = [for (final m in u.meters) if (roomById[m.roomId] != null) roomById[m.roomId]!];
       seen.addAll(rs.map((r) => r.roomId));
-      if (rs.isNotEmpty) grouped.add((u.title, u.area, rs, false));
+      if (rs.isNotEmpty) grouped.add((u.title, rs, false));
     }
     final rest = p.rooms.where((r) => !seen.contains(r.roomId)).toList();
-    if (rest.isNotEmpty) grouped.add(('기타 계량기', null, rest, true));
-    final total = p.rooms.length;
-    final entered = p.rooms.where((r) => _byRoom.containsKey(r.roomId)).length;
+    if (rest.isNotEmpty) grouped.add(('기타 계량기', rest, true));
 
     return Column(
       children: [
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.md, BillySpace.gutter, BillySpace.xl),
+            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.sm, BillySpace.gutter, BillySpace.xl),
             children: [
               ContentWidth(
-                max: 900,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(keepAll('계량기 지침을 넣으면 지난달 대비 사용량이 바로 보입니다. 사진을 찍으면 AI 가 숫자를 읽어 줍니다.'),
-                        style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-                    const SizedBox(height: BillySpace.md),
-                    if (_ready && p.rooms.isNotEmpty)
-                      PhotoReadCard(
-                        month: widget.month,
-                        countFor: (r) => _readable(r).length,
-                        onFill: _fillFrom,
-                        elsewhere: '이 사진에는 검침값이 없습니다. 고지서 금액은 다음 단계에서 채울 수 있습니다.',
-                      ),
                     if (_loading)
                       const LoadingView()
                     else if (_loadFailed)
                       ErrorBanner(message: '이 달 검침을 불러오지 못했습니다. 불러온 뒤에 입력·저장할 수 있습니다.', onRetry: _load)
                     else if (p.rooms.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 40),
-                        child: EmptyView(icon: Icons.meeting_room_outlined, message: '계량기가 없습니다.\n호실 탭에서 호실·계량기를 등록해주세요.'),
-                      )
+                      const EmptyView(icon: Icons.meeting_room_outlined, message: '계량기가 없습니다.\n설정 › 호실에서 먼저 등록해 주세요.')
                     else
                       for (final g in grouped) ...[
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(2, BillySpace.md, 2, BillySpace.sm),
-                          child: Row(
-                            children: [
-                              Expanded(child: Text(g.$1, style: BillyText.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                              if (g.$2 != null) Text('${num2(g.$2)}m²', style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-                            ],
-                          ),
+                          padding: const EdgeInsets.only(top: BillySpace.xl, bottom: BillySpace.sm),
+                          child: Text(g.$1, style: BillyText.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                         ),
-                        for (final r in g.$3)
-                          _MeasureCard(
+                        for (final r in g.$2)
+                          _MeterFields(
                             room: r,
                             // 호실 제목이 위에 있으니 계량기가 하나면 이름을 되풀이하지 않는다
-                            title: g.$3.length > 1 || g.$4 ? _meterName(r) : null,
-                            showNumber: g.$4,
-                            info: _byRoom[r.roomId],
-                            lastInfo: _lastByRoom[r.roomId],
-                            last2Info: _last2ByRoom[r.roomId],
+                            title: g.$3 ? '${r.roomNumber} ${meterName(r)}' : g.$2.length > 1 ? meterName(r) : null,
+                            last: _lastByRoom[r.roomId],
                             waterCtl: _ctl(_water, r.roomId),
                             elecCtl: _ctl(_elec, r.roomId),
                             waterPhoto: _photos['${r.roomId}-water'],
                             elecPhoto: _photos['${r.roomId}-electricity'],
-                            onSave: () => _save(r),
                             onPickPhoto: _pickAndRead,
                           ),
                       ],
@@ -576,186 +477,175 @@ class _ReadingsStepState extends State<ReadingsStep> {
             ],
           ),
         ),
-        StickyActionBar(
-          leading: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('저장', style: BillyText.caption.copyWith(color: BillyColors.textSecondary), maxLines: 1),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text('$entered/$total',
-                  style: BillyText.captionStrong.copyWith(color: entered >= total && total > 0 ? BillyColors.success : BillyColors.textSecondary)),
-            ),
-          ]),
-          children: [
-            SizedBox(height: 46, child: AsyncButton(label: '모두 저장', icon: Icons.save_alt_rounded, onPressed: () async => _saveAll())),
-            SizedBox(
-              height: 46,
-              // 고친 검침이 있으면 저장부터 — 저장이 막히면(빈칸 등) 넘어가지 않는다
-              child: AsyncButton(
-                label: '다음: 고지서',
-                outlined: true,
-                onPressed: () async {
+        BottomAction(
+          label: '저장하고 고지서로',
+          // 저장이 막히면(빈칸 등) 넘어가지 않는다
+          onPressed: !_ready
+              ? null
+              : () async {
                   if (_unsaved.isNotEmpty) {
                     await _saveAll();
                     if (!mounted || _unsaved.isNotEmpty) return;
                   }
                   widget.onNext();
                 },
-              ),
-            ),
-          ],
         ),
       ],
     );
   }
 }
 
-class _MeasureCard extends StatelessWidget {
+/// 계량기 하나 — 전기·수도 지침 두 칸.
+class _MeterFields extends StatelessWidget {
   final Room room;
-  final String? title; // 계량기 이름(같은 호실의 계량기 여럿을 구분). null 이면 안 보인다
-  final bool showNumber; // 호실에 안 묶인 계량기만 호수를 따로 보여준다
-  final BillInfo? info;
-  final BillInfo? lastInfo;
-  final BillInfo? last2Info;
+  final String? title;
+  final BillInfo? last;
   final TextEditingController waterCtl;
   final TextEditingController elecCtl;
   final BillPhoto? waterPhoto;
   final BillPhoto? elecPhoto;
-  final VoidCallback onSave;
   final Future<void> Function(String type, int roomId, TextEditingController ctl, double? lastValue) onPickPhoto;
 
-  const _MeasureCard({
+  const _MeterFields({
     required this.room,
     required this.title,
-    this.showNumber = false,
-    required this.info,
-    required this.lastInfo,
-    required this.last2Info,
+    required this.last,
     required this.waterCtl,
     required this.elecCtl,
     required this.waterPhoto,
     required this.elecPhoto,
-    required this.onSave,
     required this.onPickPhoto,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final computed = info != null && (info!.waterUsage > 0 || info!.electricityUsage > 0);
-    final header = title != null || showNumber || computed;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BillyColors.card(),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (header)
-            Row(
-              children: [
-                if (showNumber) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: BillyColors.surfaceAlt, borderRadius: BorderRadius.circular(7)),
-                    child: Text('${room.roomNumber}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  child: title == null
-                      ? const SizedBox()
-                      : Text(title!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                ),
-                if (computed) const BillyBadge('사용량 계산됨', color: BillyColors.success),
-              ],
-            ),
-          if (lastInfo != null) ...[
-            if (header) const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(color: BillyColors.surfaceAlt, borderRadius: BorderRadius.circular(8)),
-              child: Row(
-                children: [
-                  const Icon(Icons.history_rounded, size: 13, color: BillyColors.textHint),
-                  const SizedBox(width: 6),
-                  Text('지난달 검침',
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: BillyColors.textSecondary)),
-                  const SizedBox(width: 8),
-                  // 큰 글자·긴 지침에서도 넘치지 않게 오른쪽 값은 줄여서 보인다
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        _lastChip('수도', num2(lastInfo!.waterMeasure), BillyColors.water),
-                        const SizedBox(width: 8),
-                        _lastChip('전기', num2(lastInfo!.electricityMeasure), BillyColors.electricity),
-                      ]),
-                    ),
-                  ),
-                ],
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: BillySpace.lg),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (title != null) Padding(padding: const EdgeInsets.only(bottom: BillySpace.sm), child: Text(title!, style: BillyText.captionStrong)),
+          _ReadingField(
+            label: '전기',
+            controller: elecCtl,
+            // 서버는 전기 사용량에 계량기 배수를 곱해 저장한다
+            multiply: room.measureMultiply > 0 ? room.measureMultiply : 1,
+            fixedUsage: room.strictElectricity,
+            last: last?.electricityMeasure,
+            lastUsage: last?.electricityUsage,
+            photo: elecPhoto,
+            onPhoto: () => onPickPhoto('electricity', room.roomId, elecCtl, last?.electricityMeasure),
+          ),
+          const SizedBox(height: BillySpace.md),
+          _ReadingField(
+            label: '수도',
+            controller: waterCtl,
+            fixedUsage: room.strictWater,
+            last: last?.waterMeasure,
+            lastUsage: last?.waterUsage,
+            photo: waterPhoto,
+            onPhoto: () => onPickPhoto('water', room.roomId, waterCtl, last?.waterMeasure),
+          ),
+        ]),
+      );
+}
+
+/// 지침 한 칸 — 아래 한 줄에 지난달 지침과 이번 사용량, 이상하면 그 까닭만 보인다.
+class _ReadingField extends StatelessWidget {
+  final String label;
+  final TextEditingController controller;
+  final double multiply; // 계량기 배수(사용량 = 지침 차 × 배수)
+  final double fixedUsage; // 고정 사용량(호실 설정, 0 이면 없음) — 있으면 서버가 지침과 상관없이 이 값을 쓴다
+  final double? last; // 지난달 지침
+  final double? lastUsage;
+  final BillPhoto? photo;
+  final Future<void> Function() onPhoto;
+  const _ReadingField({
+    required this.label,
+    required this.controller,
+    this.multiply = 1,
+    this.fixedUsage = 0,
+    this.last,
+    this.lastUsage,
+    this.photo,
+    required this.onPhoto,
+  });
+
+  /// 사용량이 지난달의 이 배수를 넘으면 한 번 더 보게 한다(서버의 사진 점검과 같은 기준).
+  static const _usageJump = 3;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, text, _) {
+          final reading = double.tryParse(text.text.replaceAll(',', '').trim());
+          final hasLast = (last ?? 0) > 0;
+          final fix = suggestDecimalFix(reading, last);
+          final usage = reading == null || !hasLast
+              ? null
+              : fixedUsage > 0
+                  ? fixedUsage
+                  : (reading - last!) * multiply;
+          final warning = text.text.trim().isNotEmpty && reading == null
+              ? '숫자만 넣어 주세요 (예: 53206.8)'
+              : fix != null
+                  ? '지난달보다 10배 넘게 큽니다. 소수점이 빠졌나요?'
+                  : reading != null && hasLast && reading < last!
+                      ? '지난달보다 작습니다'
+                      : usage != null && (lastUsage ?? 0) > 0 && usage > lastUsage! * _usageJump
+                          ? '사용량이 지난달의 $_usageJump배를 넘습니다'
+                          : null;
+          final hints = [
+            if (hasLast) '지난달 ${num2(last)}',
+            if (fixedUsage > 0) '고정 사용량 ${num2(fixedUsage)}' else if (usage != null && usage >= 0 && fix == null) '사용량 ${num2(usage)}',
+          ];
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(
+              controller: controller,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textInputAction: TextInputAction.next,
+              style: BillyText.money(17),
+              decoration: InputDecoration(
+                labelText: label,
+                helperText: hints.isEmpty ? null : hints.join(' · '),
+                suffixIcon: _CameraButton(label: label, onTap: onPhoto),
               ),
             ),
-          ],
-          const SizedBox(height: 14),
-          LayoutBuilder(
-            builder: (context, c) {
-              final water = _MeasureField(
-                label: '수도 지침',
-                controller: waterCtl,
-                color: BillyColors.water,
-                fixedUsage: room.strictWater,
-                lastMeasure: lastInfo?.waterMeasure,
-                lastUsage: lastInfo?.waterUsage,
-                last2Usage: last2Info?.waterUsage,
-                fallbackUsage: info?.waterUsage,
-                photo: waterPhoto,
-                onPhoto: () => onPickPhoto('water', room.roomId, waterCtl, lastInfo?.waterMeasure),
-              );
-              final elec = _MeasureField(
-                label: '전기 지침',
-                controller: elecCtl,
-                color: BillyColors.electricity,
-                // 서버는 전기 사용량에 계량기 배수를 곱해 저장한다(지난달 사용량도 곱한 값)
-                multiply: room.measureMultiply > 0 ? room.measureMultiply : 1,
-                fixedUsage: room.strictElectricity,
-                lastMeasure: lastInfo?.electricityMeasure,
-                lastUsage: lastInfo?.electricityUsage,
-                last2Usage: last2Info?.electricityUsage,
-                fallbackUsage: info?.electricityUsage,
-                photo: elecPhoto,
-                onPhoto: () => onPickPhoto('electricity', room.roomId, elecCtl, lastInfo?.electricityMeasure),
-              );
-              // 좁은 화면(앱)에서는 세로로 쌓아 입력 편의 ↑
-              if (c.maxWidth < 380) {
-                return Column(children: [water, const SizedBox(height: 14), elec]);
-              }
-              return Row(children: [
-                Expanded(child: water),
-                const SizedBox(width: 12),
-                Expanded(child: elec),
-              ]);
-            },
-          ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerRight,
-            child: AsyncButton(label: '저장', icon: Icons.save_outlined, onPressed: () async => onSave()),
-          ),
-        ],
-      ),
-    );
+            if (warning != null) Text(keepAll(warning), style: BillyText.caption.copyWith(color: BillyColors.warning)),
+            if (fix != null) TextButton(onPressed: () => controller.text = plainReading(fix), child: Text('${num2(fix)}(으)로 고치기')),
+            if (photo != null) TextButton(onPressed: () => _showPhotoDialog(context, photo!), child: const Text('사진 보기')),
+          ]);
+        },
+      );
+}
+
+/// 이 계량기만 사진으로 읽기(읽는 동안 돌아가는 표시).
+class _CameraButton extends StatefulWidget {
+  final String label;
+  final Future<void> Function() onTap;
+  const _CameraButton({required this.label, required this.onTap});
+
+  @override
+  State<_CameraButton> createState() => _CameraButtonState();
+}
+
+class _CameraButtonState extends State<_CameraButton> {
+  bool _busy = false;
+
+  Future<void> _run() async {
+    setState(() => _busy = true);
+    try {
+      await widget.onTap();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  Widget _lastChip(String label, String value, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('$label ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
-        Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: BillyColors.textPrimary)),
-      ],
-    );
-  }
+  @override
+  Widget build(BuildContext context) => _busy
+      ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2)))
+      : IconButton(
+          tooltip: '${widget.label} 계량기 사진으로 읽기',
+          onPressed: _run,
+          icon: const Icon(Icons.photo_camera_outlined, color: BillyColors.textSecondary),
+        );
 }
 
 /// 'A → B' 한 줄. 화살표는 아이콘으로(내장 글꼴에 → 글자가 없다).
@@ -799,181 +689,6 @@ void _showPhotoDialog(BuildContext context, BillPhoto photo) {
   );
 }
 
-class _MeasureField extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final Color color;
-  final double multiply; // 계량기 배수(사용량 = 지침 차 × 배수)
-  final double fixedUsage; // 고정 사용량(호실 설정, 0 이면 없음) — 있으면 서버가 지침과 상관없이 이 값을 쓴다
-  final double? lastMeasure; // 지난달 지침
-  final double? lastUsage; // 지난달 사용량
-  final double? last2Usage; // 지지난달 사용량
-  final double? fallbackUsage; // 저장된 이번달 사용량(지침 비교 불가 시)
-  final BillPhoto? photo;
-  final Future<void> Function()? onPhoto;
-  const _MeasureField({
-    required this.label,
-    required this.controller,
-    required this.color,
-    this.multiply = 1,
-    this.fixedUsage = 0,
-    this.lastMeasure,
-    this.lastUsage,
-    this.last2Usage,
-    this.fallbackUsage,
-    this.photo,
-    this.onPhoto,
-  });
-
-  String _signed(double v) => '${v >= 0 ? '+' : ''}${num2(v)}';
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-            const SizedBox(width: 6),
-            Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
-            const Spacer(),
-            if (onPhoto != null) _CamButton(color: color, onTap: onPhoto!),
-          ],
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(hintText: '지침값', isDense: true),
-        ),
-        // 사용량·오차범위 힌트 (입력에 따라 실시간 갱신)
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: controller,
-          builder: (context, value, _) {
-            final reading = double.tryParse(value.text.replaceAll(',', '').trim());
-            final thisUsage = (reading == null || lastMeasure == null)
-                ? null
-                : fixedUsage > 0
-                    ? fixedUsage
-                    : (reading - lastMeasure!) * multiply;
-            final lastDelta = (lastUsage != null && last2Usage != null) ? lastUsage! - last2Usage! : null;
-            final thisDelta = (thisUsage != null && lastUsage != null) ? thisUsage - lastUsage! : null;
-            final warn = thisDelta != null && lastDelta != null && thisDelta.abs() > lastDelta.abs();
-            final fix = suggestDecimalFix(reading, lastMeasure);
-            // '53206..8' 처럼 숫자가 아니면 바로 알린다(예전엔 빈칸으로 취급됐다)
-            final invalid = value.text.trim().isNotEmpty && reading == null;
-
-            final lines = <Widget>[];
-            if (lastUsage != null && lastUsage! > 0) lines.add(_metric('지난달 사용량', num2(lastUsage)));
-            if (thisUsage != null) {
-              lines.add(_metric('이번달 사용량', num2(thisUsage),
-                  strong: true, strongColor: thisUsage < 0 ? BillyColors.error : color));
-            } else if (fallbackUsage != null && fallbackUsage! > 0) {
-              lines.add(_metric('사용량', num2(fallbackUsage)));
-            }
-            if (lastDelta != null) lines.add(_metric('지난달 오차', _signed(lastDelta)));
-            if (thisDelta != null) {
-              lines.add(_metric('이번달 오차', _signed(thisDelta), strong: warn, strongColor: warn ? BillyColors.error : null));
-            }
-            if (lines.isEmpty && photo == null && !invalid) return const SizedBox.shrink();
-
-            return Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (invalid) _warnBox('숫자만 넣어 주세요 (예: 53206.8)'),
-                  ...lines,
-                  if (thisUsage != null && thisUsage < 0) _warnBox('지침이 지난달보다 작습니다. 입력을 확인하세요'),
-                  if (fix != null) ...[
-                    _warnBox('지난달 지침보다 10배 넘게 큽니다. 소수점이 빠졌나요?'),
-                    TextButton.icon(
-                      onPressed: () => controller.text = plainReading(fix),
-                      icon: const Icon(Icons.auto_fix_high_rounded, size: 14),
-                      label: Text('${num2(fix)} 로 고치기'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: BillyColors.error,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        minimumSize: const Size(0, 40),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ] else if (warn)
-                    _warnBox('이번달 변동폭이 지난달보다 큽니다. 확인 필요'),
-                  if (photo != null) ...[
-                    const SizedBox(height: 6),
-                    GestureDetector(
-                      onTap: () => _showPhotoDialog(context, photo!),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Stack(
-                          children: [
-                            _photoImage(photo!, h: 70, w: double.infinity),
-                            Positioned(
-                              right: 4,
-                              bottom: 4,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration:
-                                    BoxDecoration(color: BillyColors.scrim, borderRadius: BorderRadius.circular(6)),
-                                child: const Text('탭하면 확대',
-                                    style: TextStyle(color: BillyColors.onDark, fontSize: 11, fontWeight: FontWeight.w600)),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _metric(String label, String value, {bool strong = false, Color? strongColor}) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Row(
-        children: [
-          Text('$label ', style: const TextStyle(fontSize: 11, color: BillyColors.textHint)),
-          Text(value,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
-                color: strong ? (strongColor ?? BillyColors.textPrimary) : BillyColors.textSecondary,
-              )),
-        ],
-      ),
-    );
-  }
-
-  Widget _warnBox(String msg) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(color: BillyColors.errorSoft, borderRadius: BorderRadius.circular(7)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.warning_amber_rounded, size: 13, color: BillyColors.error),
-            const SizedBox(width: 4),
-            Flexible(
-                child: Text(keepAll(msg),
-                    style: const TextStyle(fontSize: 11.5, color: BillyColors.error, fontWeight: FontWeight.w700))),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 enum _DecimalChoice { fix, asIs }
 
 /// 지난달보다 작은 지침 하나 — 그대로 저장하면 한 바퀴 돈 것으로 계산되는 사용량.
@@ -994,57 +709,3 @@ class _DecimalSuspect {
   const _DecimalSuspect(this.label, this.controller, this.reading, this.fix);
 }
 
-/// 계량기 사진 촬영 버튼(처리 중 스피너 표시).
-class _CamButton extends StatefulWidget {
-  final Color color;
-  final Future<void> Function() onTap;
-  const _CamButton({required this.color, required this.onTap});
-
-  @override
-  State<_CamButton> createState() => _CamButtonState();
-}
-
-class _CamButtonState extends State<_CamButton> {
-  bool _busy = false;
-
-  Future<void> _run() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await widget.onTap();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: _busy ? null : _run,
-      borderRadius: BorderRadius.circular(9),
-      child: Container(
-        // 손가락으로 누르기 쉽게 — 예전엔 26px 높이였다
-        constraints: const BoxConstraints(minHeight: 36),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: widget.color,
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: [
-            BoxShadow(color: widget.color.withValues(alpha: 0.35), blurRadius: 6, offset: const Offset(0, 2)),
-          ],
-        ),
-        child: _busy
-            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: BillyColors.onDark))
-            : const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.photo_camera_rounded, size: 14, color: BillyColors.onDark),
-                  SizedBox(width: 4),
-                  Text('AI 촬영', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: BillyColors.onDark)),
-                ],
-              ),
-      ),
-    );
-  }
-}

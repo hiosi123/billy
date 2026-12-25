@@ -97,7 +97,7 @@ class _AccountScreenState extends State<AccountScreen> {
       appBar: buildingAppBar(context, '내 계정 관리', back: '/b/$bid/settings'),
       body: _error != null && me == null
           ? ListView(padding: const EdgeInsets.all(BillySpace.gutter), children: [
-              ContentWidth(max: 720, child: ErrorBanner(message: errorText(_error!), onRetry: _load)),
+              ContentWidth(child: ErrorBanner(message: errorText(_error!), onRetry: _load)),
             ])
           : me == null
               ? const LoadingView()
@@ -107,7 +107,6 @@ class _AccountScreenState extends State<AccountScreen> {
                     padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.lg, BillySpace.gutter, BillySpace.xxxl),
                     children: [
                       ContentWidth(
-                        max: 720,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -254,7 +253,6 @@ class _ActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: CircleAvatar(backgroundColor: BillyColors.primarySoft, child: Icon(icon, color: BillyColors.primary, size: 20)),
       title: Text(title, style: BillyText.bodyStrong),
       subtitle: Text(subtitle, style: BillyText.caption.copyWith(color: BillyColors.textSecondary), maxLines: 1, overflow: TextOverflow.ellipsis),
       trailing: const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),

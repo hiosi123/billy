@@ -5,7 +5,7 @@ import '../providers/app_provider.dart';
 import '../services/auth_service.dart';
 import '../screens/auth/login_screen.dart';
 import '../screens/buildings/buildings_screen.dart';
-import '../screens/month/month_home_screen.dart';
+import '../screens/home/home_screen.dart';
 import '../screens/settle/settle_screen.dart';
 import '../screens/units/units_screen.dart';
 import '../screens/settings/settings_screen.dart';
@@ -17,9 +17,9 @@ import '../widgets/common.dart' show ModalWatch;
 import '../widgets/ui.dart' show confirmAction;
 import 'shell.dart';
 
-/// 주소 체계 — 새로고침·뒤로가기·링크가 그대로 동작한다(예전엔 기기 저장소로 화면을 복원했다).
-///   /login · / (건물 목록) · /b/:bid/home?m=YYYYMM · /b/:bid/settle/:month?step=readings|invoice|review|statements
-///   /b/:bid/units · /b/:bid/settings(/plan|/statement|/building)
+/// 주소 체계 — 새로고침·뒤로가기·링크가 그대로 동작한다.
+///   /login · / (건물 목록) · /b/:bid?m=YYYYMM (첫 화면)
+///   그 위에 쌓이는 화면: settle/:month?step=readings|invoice · settings(/units|/plan|/statement|/building|/account)
 final authState = ValueNotifier<bool>(AuthService.isLoggedIn);
 
 /// 로그아웃 — 토큰·건물 상태를 지우고 로그인 화면으로(설정·내 계정 공용).
@@ -31,9 +31,6 @@ Future<void> signOut(BuildContext context) async {
   authState.value = false;
   context.go('/login');
 }
-
-/// 아래 탭(이번 달·정산·호실·설정)끼리는 밀려 들어오는 효과 없이 바로 바꾼다.
-Page<void> _tab(GoRouterState s, Widget child) => NoTransitionPage(key: s.pageKey, child: child);
 
 final router = GoRouter(
   initialLocation: '/',
@@ -51,43 +48,50 @@ final router = GoRouter(
   routes: [
     GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
     GoRoute(path: '/', builder: (_, __) => const BuildingsScreen()),
-    GoRoute(path: '/b/:bid', redirect: (_, s) => '/b/${s.pathParameters['bid']}/home'),
+    // 예전 주소
+    GoRoute(path: '/b/:bid/home', redirect: (_, s) => '/b/${s.pathParameters['bid']}${s.uri.hasQuery ? '?${s.uri.query}' : ''}'),
+    GoRoute(path: '/b/:bid/units', redirect: (_, s) => '/b/${s.pathParameters['bid']}/settings/units'),
     ShellRoute(
-      builder: (context, state, child) => BuildingShell(
-        buildingId: int.tryParse(state.pathParameters['bid'] ?? '') ?? 0,
-        location: state.matchedLocation,
-        uri: state.uri.toString(),
-        child: child,
-      ),
+      builder: (context, state, child) => BuildingShell(buildingId: int.tryParse(state.pathParameters['bid'] ?? '') ?? 0, child: child),
       routes: [
         GoRoute(
-          path: '/b/:bid/home',
-          pageBuilder: (_, s) => _tab(s, MonthHomeScreen(month: s.uri.queryParameters['m'])),
-        ),
-        GoRoute(
-          path: '/b/:bid/settle/:month',
-          // 아래 탭·뒤로가기로 나갈 때도 저장 안 한 검침·고지서 금액을 묻는다(단계·달 이동은 SettleScreen 이 묻는다)
-          onExit: (context, _) => confirmLeaveSettle(context),
-          pageBuilder: (_, s) => _tab(s, SettleScreen(month: s.pathParameters['month']!, step: s.uri.queryParameters['step'])),
-        ),
-        GoRoute(path: '/b/:bid/units', pageBuilder: (_, s) => _tab(s, const UnitsScreen())),
-        GoRoute(
-          path: '/b/:bid/settings',
-          pageBuilder: (_, s) => _tab(s, const SettingsScreen()),
-          // 안쪽 화면은 설정 위에 쌓는다 — 안드로이드 뒤로 키가 앱을 끄지 않고 설정으로 돌아가게(예전엔 형제 주소라 앱이 꺼졌다)
+          path: '/b/:bid',
+          builder: (_, s) => HomeScreen(
+            month: s.uri.queryParameters['m'] ?? s.pathParameters['month'],
+            active: s.uri.path == s.matchedLocation,
+            review: s.uri.queryParameters['view'] == 'review',
+          ),
+          // 안쪽 화면은 첫 화면 위에 쌓는다 — 안드로이드 뒤로 키가 앱을 끄지 않고 돌아가게
           routes: [
             GoRoute(
-              path: 'plan',
-              // 세션이 끝나 로그인으로 보낼 때는 묻지 않는다
-              onExit: (context, _) async =>
-                  !AuthService.isLoggedIn ||
-                  !planEditorDirty.value ||
-                  await confirmAction(context, title: '저장하지 않은 변경이 있습니다', message: '이 화면을 나가면 고친 내용은 사라집니다.', ok: '나가기'),
-              builder: (_, __) => const PlanEditorScreen(),
+              path: 'settle/:month',
+              // 금액·명세서는 이제 첫 화면에 있다
+              redirect: (_, s) => const {'review', 'statements'}.contains(s.uri.queryParameters['step'])
+                  ? '/b/${s.pathParameters['bid']}?m=${s.pathParameters['month']}'
+                  : null,
+              // 뒤로가기로 나갈 때도 저장 안 한 숫자를 묻는다(검침 ↔ 고지서 이동은 SettleScreen 이 묻는다)
+              onExit: (context, _) => confirmLeaveSettle(context),
+              builder: (_, s) => SettleScreen(month: s.pathParameters['month']!, step: s.uri.queryParameters['step']),
             ),
-            GoRoute(path: 'statement', builder: (_, __) => const StatementSettingsScreen()),
-            GoRoute(path: 'building', builder: (_, __) => const BuildingInfoScreen()),
-            GoRoute(path: 'account', builder: (_, __) => const AccountScreen()),
+            GoRoute(
+              path: 'settings',
+              builder: (_, _) => const SettingsScreen(),
+              routes: [
+                GoRoute(path: 'units', builder: (_, _) => const UnitsScreen()),
+                GoRoute(
+                  path: 'plan',
+                  // 세션이 끝나 로그인으로 보낼 때는 묻지 않는다
+                  onExit: (context, _) async =>
+                      !AuthService.isLoggedIn ||
+                      !planEditorDirty.value ||
+                      await confirmAction(context, title: '저장하지 않은 변경이 있습니다', message: '이 화면을 나가면 고친 내용은 사라집니다.', ok: '나가기'),
+                  builder: (_, _) => const PlanEditorScreen(),
+                ),
+                GoRoute(path: 'statement', builder: (_, _) => const StatementSettingsScreen()),
+                GoRoute(path: 'building', builder: (_, _) => const BuildingInfoScreen()),
+                GoRoute(path: 'account', builder: (_, _) => const AccountScreen()),
+              ],
+            ),
           ],
         ),
       ],

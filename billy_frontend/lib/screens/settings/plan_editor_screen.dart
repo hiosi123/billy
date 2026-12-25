@@ -507,7 +507,6 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
                         padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.lg, BillySpace.gutter, BillySpace.xxxl),
                         children: [
                           ContentWidth(
-                            max: 860,
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -557,13 +556,6 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
     return BillyCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(color: BillyColors.primarySoft, borderRadius: BorderRadius.circular(BillyRadius.md)),
-            child: const Icon(Icons.receipt_long_rounded, color: BillyColors.primary, size: 20),
-          ),
-          const SizedBox(width: BillySpace.md),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title, style: BillyText.bodyStrong),
@@ -681,14 +673,11 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
     final saved = (_savedCalc?.units.isNotEmpty ?? false) ? _savedCalc : null;
     // 묶음 합계 = 호실별 묶음 금액의 합(명세서 소계와 같은 숫자). 항목 합을 더하면 '끝에서 반올림'일 때 몇 원 어긋난다.
     final groupTotal = calc?.units.fold<double>(0, (s, u) => s + u.groups.where((x) => x.group == g.code).fold<double>(0, (a, x) => a + x.amount));
-    final color = BillyColors.group(g.code);
     final ordering = _ordering == g.code;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(2, BillySpace.xxl, 2, BillySpace.xs),
         child: Row(children: [
-          Container(width: 5, height: 24, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
-          const SizedBox(width: BillySpace.sm),
           Expanded(
             child: Text.rich(
               TextSpan(children: [
@@ -699,7 +688,7 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (groupTotal != null) MoneyText(groupTotal, size: 17, color: color),
+          if (groupTotal != null) MoneyText(groupTotal, size: 17),
         ]),
       ),
       // 묶음 버튼 — 숨은 메뉴 대신 글자 버튼으로
@@ -731,7 +720,6 @@ class _PlanEditorScreenState extends State<PlanEditorScreen> {
             _ItemRow(
               key: ValueKey(items[k].code),
               item: items[k],
-              color: color,
               calc: explainItem(items[k], plan, calc, units),
               diff: _itemDiff(items[k], calc, saved),
               ordering: ordering,
@@ -940,7 +928,6 @@ class _Choice extends StatelessWidget {
 /// 순서 바꾸기 중에는 [위로]·[아래로] 버튼이 나온다.
 class _ItemRow extends StatelessWidget {
   final PlanItem item;
-  final Color color;
   final ItemCalc calc;
   final double? diff;
   final bool ordering;
@@ -948,7 +935,7 @@ class _ItemRow extends StatelessWidget {
   final VoidCallback? onUp;
   final VoidCallback? onDown;
   const _ItemRow(
-      {super.key, required this.item, required this.color, required this.calc, required this.diff, required this.ordering, required this.onTap, this.onUp, this.onDown});
+      {super.key, required this.item, required this.calc, required this.diff, required this.ordering, required this.onTap, this.onUp, this.onDown});
 
   @override
   Widget build(BuildContext context) {
@@ -962,7 +949,7 @@ class _ItemRow extends StatelessWidget {
         if (monthly) const StatusChip('매달 입력', tone: Tone.warn),
       ]),
       const SizedBox(height: 2),
-      Text(calc.chip, style: BillyText.captionStrong.copyWith(color: color)),
+      Text(calc.chip, style: BillyText.captionStrong),
       Text(keepAll(calc.formula), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
     ]);
     final amount = Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
@@ -1361,7 +1348,6 @@ class _ItemPageState extends State<_ItemPage> {
             padding: const EdgeInsets.fromLTRB(BillySpace.gutter, 0, BillySpace.gutter, BillySpace.xxxl),
             children: [
               ContentWidth(
-                max: 720,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   const SizedBox(height: BillySpace.md),
                   _summaryStrip(ex),
@@ -1385,15 +1371,15 @@ class _ItemPageState extends State<_ItemPage> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.sample == null ? '계산식' : '${shortMonth(widget.sample!)} 기준 건물 합계',
-                  style: BillyText.caption.copyWith(color: BillyColors.primaryDark)),
-              Text(keepAll(ex.formula), style: BillyText.caption.copyWith(color: BillyColors.primaryDark), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  style: BillyText.caption.copyWith(color: BillyColors.textPrimary)),
+              Text(keepAll(ex.formula), style: BillyText.caption.copyWith(color: BillyColors.textPrimary), maxLines: 2, overflow: TextOverflow.ellipsis),
             ]),
           ),
           const SizedBox(width: BillySpace.md),
           if (_loading)
             const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
           else if (ex.total != null)
-            MoneyText(ex.total!, size: 18, color: BillyColors.primaryDark),
+            MoneyText(ex.total!, size: 18, color: BillyColors.textPrimary),
         ]),
       );
 
