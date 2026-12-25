@@ -163,174 +163,6 @@ class _TopNoticeState extends State<_TopNotice> with SingleTickerProviderStateMi
   }
 }
 
-/// 제목 + 콘텐츠를 담는 카드 섹션.
-class SectionCard extends StatelessWidget {
-  final String? title;
-  final IconData? icon;
-  final Widget child;
-  final Widget? trailing;
-  final EdgeInsetsGeometry padding;
-
-  const SectionCard({
-    super.key,
-    this.title,
-    this.icon,
-    required this.child,
-    this.trailing,
-    this.padding = const EdgeInsets.all(18),
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: BillyColors.card(),
-      padding: padding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title != null) ...[
-            Row(
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 18, color: BillyColors.primary),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(
-                    title!,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: BillyColors.textPrimary),
-                  ),
-                ),
-                if (trailing != null) trailing!,
-              ],
-            ),
-            const SizedBox(height: 14),
-          ],
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-/// 통계 타일 (라벨 + 큰 숫자 + 색).
-class StatTile extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
-  final Color softColor;
-
-  const StatTile({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.color,
-    required this.softColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: softColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.18)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: BillyColors.textPrimary),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 라벨 배지(역할/상태).
-class BillyBadge extends StatelessWidget {
-  final String text;
-  final Color color;
-  const BillyBadge(this.text, {super.key, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
-    );
-  }
-}
-
-/// key : value 한 줄.
-class KeyValueRow extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool bold;
-  final Color? valueColor;
-  const KeyValueRow(this.label, this.value, {super.key, this.bold = false, this.valueColor});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: BillyColors.textSecondary,
-                fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-              color: valueColor ?? BillyColors.textPrimary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 불러오기 실패 안내 + 다시 시도. (실패를 '데이터 없음'처럼 보이게 하지 않는다)
 class ErrorBanner extends StatelessWidget {
   final String message;
@@ -348,7 +180,7 @@ class ErrorBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(keepAll(message),
-                style: const TextStyle(fontSize: 13, color: BillyColors.error, fontWeight: FontWeight.w600)),
+                style: BillyText.caption.copyWith(color: BillyColors.error)),
           ),
           TextButton(onPressed: onRetry, child: const Text('다시 시도')),
         ],
@@ -378,17 +210,12 @@ class EmptyView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(color: BillyColors.primarySoft, shape: BoxShape.circle),
-              child: Icon(icon, size: 30, color: BillyColors.primary),
-            ),
+            Icon(icon, size: 36, color: BillyColors.textHint),
             const SizedBox(height: 16),
             Text(
               keepAll(message),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: BillyColors.textSecondary, fontSize: 14, fontWeight: FontWeight.w500),
+              style: BillyText.body.copyWith(color: BillyColors.textSecondary),
             ),
             if (action != null) ...[const SizedBox(height: 18), action!],
           ],
@@ -402,7 +229,7 @@ class EmptyView extends StatelessWidget {
 class AsyncButton extends StatefulWidget {
   final String label;
   final IconData? icon;
-  final Future<void> Function() onPressed;
+  final Future<void> Function()? onPressed;
   final Color? color;
   final bool outlined;
   const AsyncButton({
@@ -422,10 +249,11 @@ class _AsyncButtonState extends State<AsyncButton> {
   bool _loading = false;
 
   Future<void> _run() async {
-    if (_loading) return;
+    final action = widget.onPressed;
+    if (_loading || action == null) return;
     setState(() => _loading = true);
     try {
-      await widget.onPressed();
+      await action();
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -448,11 +276,11 @@ class _AsyncButtonState extends State<AsyncButton> {
           );
 
     if (widget.outlined) {
-      return OutlinedButton(onPressed: _loading ? null : _run, child: child);
+      return OutlinedButton(onPressed: _loading || widget.onPressed == null ? null : _run, child: child);
     }
     final bg = widget.color ?? BillyColors.primary;
     return ElevatedButton(
-      onPressed: _loading ? null : _run,
+      onPressed: _loading || widget.onPressed == null ? null : _run,
       style: ElevatedButton.styleFrom(backgroundColor: bg, disabledBackgroundColor: _loading ? bg : null, disabledForegroundColor: _loading ? BillyColors.onDark : null),
       child: child,
     );

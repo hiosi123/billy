@@ -7,6 +7,7 @@ import '../models/room.dart';
 import '../models/bill.dart';
 import '../models/v2.dart';
 import '../models/plan.dart';
+import '../models/read_request.dart';
 import '../models/user.dart';
 import '../utils/num_parse.dart';
 
@@ -72,7 +73,7 @@ class ApiService {
   /// 응답이 안 오면 무한정 기다리지 않는다(사진 인식은 길어서 따로 넉넉히).
   static const _timeout = Duration(seconds: 30);
   static const _ocrTimeout = Duration(seconds: 120);
-  Duration _t(String path) => path.contains('/read-') ? _ocrTimeout : _timeout;
+  Duration _t(String path) => path.startsWith('/bills/read-') ? _ocrTimeout : _timeout;
 
   Future<dynamic> _get(String path) async => _parse(await http.get(_uri(path), headers: _h).timeout(_t(path)));
   Future<dynamic> _post(String path, [Object? body]) async =>
@@ -190,6 +191,18 @@ class ApiService {
       if (chargeMonth != null) 'chargeMonth': chargeMonth,
     }));
   }
+
+  // ── 사진 읽기 요청(고지서·검침표·계량기 아무거나) ─────────────────────────
+  Future<({bool enabled, List<ReadRequest> requests})> getReadRequests(int buildingId, String month) async {
+    final j = Map<String, dynamic>.from(await _get('/buildings/$buildingId/months/$month/read-requests'));
+    return (
+      enabled: j['enabled'] == true,
+      requests: [for (final r in (j['requests'] as List? ?? const [])) ReadRequest.fromJson(Map<String, dynamic>.from(r))],
+    );
+  }
+
+  Future<void> createReadRequest(int buildingId, String month, List<String> photos) async =>
+      await _post('/buildings/$buildingId/months/$month/read-requests', {'photos': photos});
 
   // ── S3 사진 업로드 (presigned URL 방식) ─────────────────────────────────
   Future<Map<String, String>> _presignedUrl(String folder, String contentType) async {

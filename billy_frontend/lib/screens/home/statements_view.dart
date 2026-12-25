@@ -4,22 +4,20 @@ import '../../models/v2.dart';
 import '../../providers/app_provider.dart';
 import '../../services/file_saver.dart';
 import '../../theme/app_theme.dart';
-import '../../utils/format.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
-import 'review_step.dart' show UnitBillCard;
+import 'review_view.dart' show BigTotal, UnitBillCard;
 
-/// 정산 4단계 — 확정 명세서와 입금. 엑셀은 확정본 그대로(다시 계산하지 않는다).
-class StatementsStep extends StatefulWidget {
+/// 확정 명세서와 입금. 엑셀은 확정본 그대로(다시 계산하지 않는다).
+class StatementsView extends StatefulWidget {
   final String month;
-  final VoidCallback onGoReview;
-  const StatementsStep({super.key, required this.month, required this.onGoReview});
+  const StatementsView({super.key, required this.month});
 
   @override
-  State<StatementsStep> createState() => _StatementsStepState();
+  State<StatementsView> createState() => _StatementsViewState();
 }
 
-class _StatementsStepState extends State<StatementsStep> {
+class _StatementsViewState extends State<StatementsView> {
   List<UnitBill>? _items;
   Object? _error;
   bool _loading = true;
@@ -32,7 +30,7 @@ class _StatementsStepState extends State<StatementsStep> {
   }
 
   @override
-  void didUpdateWidget(covariant StatementsStep old) {
+  void didUpdateWidget(covariant StatementsView old) {
     super.didUpdateWidget(old);
     if (old.month != widget.month) _load();
   }
@@ -97,7 +95,6 @@ class _StatementsStepState extends State<StatementsStep> {
               padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.md, BillySpace.gutter, BillySpace.xl),
               children: [
                 ContentWidth(
-                  max: 900,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -105,35 +102,18 @@ class _StatementsStepState extends State<StatementsStep> {
                         const LoadingView()
                       else if (_error != null)
                         ErrorBanner(message: '명세서를 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
-                      else if (items.isEmpty)
-                        EmptyView(
-                          icon: Icons.receipt_long_outlined,
-                          message: '${shortMonth(widget.month)}은 아직 확정 전입니다.\n검토에서 금액을 확인하고 확정하면 명세서가 나옵니다.',
-                          action: FilledButton(onPressed: widget.onGoReview, child: const Text('검토하러 가기')),
-                        )
                       else ...[
-                        BillyCard(
-                          // 칸 사이를 띄운다 — 폰에선 금액이 칸 끝까지 줄어 '10,495,847원0원'처럼 붙어 보였다
-                          child: Row(children: [
-                            _stat('청구', total, BillyColors.textPrimary),
-                            const SizedBox(width: BillySpace.md),
-                            _stat('입금', paid, BillyColors.success),
-                            const SizedBox(width: BillySpace.md),
-                            _stat('남은 금액', total - paid, total - paid > 0 ? BillyColors.error : BillyColors.textSecondary),
-                          ]),
-                        ),
-                        SectionTitle('호실별 명세서', subtitle: '누르면 내역과 입금 기록 단추가 나옵니다'),
+                        BigTotal(amount: total, caption: [
+                          total - paid > 0 ? '아직 받지 못한 금액 ${wonText(total - paid)}' : '모두 받았습니다',
+                        ]),
                         for (final s in items)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: BillySpace.sm),
-                            child: UnitBillCard(
+                          UnitBillCard(
                               bill: s,
                               // 명세서에서는 사용량보다 입금 내역이 궁금하다
                               info: [
                                 if (s.paidAmount > 0 && !s.paid) '${wonText(s.paidAmount)} 받음',
                                 if (s.paidAt != null) '입금 ${s.paidAt}',
                                 if ((s.memo ?? '').isNotEmpty) s.memo!,
-                                if (s.paidAmount <= 0) '${num2(s.area)}m²',
                               ],
                               footer: SizedBox(
                                 width: double.infinity,
@@ -157,7 +137,6 @@ class _StatementsStepState extends State<StatementsStep> {
                                 ),
                               ),
                             ),
-                          ),
                       ],
                     ],
                   ),
@@ -166,23 +145,10 @@ class _StatementsStepState extends State<StatementsStep> {
             ),
           ),
         ),
-        if (items.isNotEmpty)
-          StickyActionBar(
-            leading: Text('명세서 ${items.length}장 · 입금 ${items.where((x) => x.paid).length}/${items.length}', style: BillyText.captionStrong),
-            children: [
-              SizedBox(height: 46, child: AsyncButton(label: '엑셀 명세서', icon: Icons.download_rounded, onPressed: _excel)),
-            ],
-          ),
+        if (items.isNotEmpty) BottomAction(label: '엑셀 명세서 받기', onPressed: _excel),
       ],
     );
   }
-
-  Widget _stat(String label, double v, Color color) => Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-          Align(alignment: Alignment.centerLeft, child: MoneyText(v, size: 16, color: color)),
-        ]),
-      );
 }
 
 class _PaymentSheet extends StatefulWidget {

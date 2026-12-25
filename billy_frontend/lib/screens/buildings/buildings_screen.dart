@@ -31,7 +31,7 @@ class _BuildingsScreenState extends State<BuildingsScreen> {
       if (!mounted) return;
       if (!BuildingsScreen.autoOpened && p.buildings.length == 1 && p.buildingsError == null) {
         BuildingsScreen.autoOpened = true;
-        context.go('/b/${p.buildings.first.buildingId}/home');
+        context.go('/b/${p.buildings.first.buildingId}');
       }
     });
   }
@@ -45,18 +45,7 @@ class _BuildingsScreenState extends State<BuildingsScreen> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: BillySpace.gutter,
-        title: Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(gradient: BillyColors.headerGradient, borderRadius: BorderRadius.circular(BillyRadius.sm)),
-              child: const Icon(Icons.apartment_rounded, color: BillyColors.onDark, size: 18),
-            ),
-            const SizedBox(width: BillySpace.sm),
-            const Text('내 건물'),
-          ],
-        ),
+        title: const Text('내 건물'),
         actions: [
           if (user != null)
             Padding(
@@ -66,18 +55,12 @@ class _BuildingsScreenState extends State<BuildingsScreen> {
           IconButton(tooltip: '로그아웃', onPressed: _logout, icon: const Icon(Icons.logout_rounded)),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddBuilding(context),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('건물 추가'),
-      ),
       body: RefreshIndicator(
         onRefresh: p.loadBuildings,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.lg, BillySpace.gutter, 120),
+          padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.lg, BillySpace.gutter, BillySpace.xxxl),
           children: [
             ContentWidth(
-              max: 720,
               child: Column(
                 children: [
                   if (p.loadingBuildings && p.buildings.isEmpty)
@@ -85,10 +68,12 @@ class _BuildingsScreenState extends State<BuildingsScreen> {
                   else if (p.buildingsError != null)
                     ErrorBanner(message: '건물 목록을 불러오지 못했습니다: ${errorText(p.buildingsError!)}', onRetry: p.loadBuildings)
                   else if (p.buildings.isEmpty)
-                    const EmptyView(icon: Icons.apartment_rounded, message: '아직 건물이 없습니다.\n아래 [건물 추가]로 시작하세요.')
+                    const EmptyView(icon: Icons.apartment_rounded, message: '아직 건물이 없습니다.')
                   else
                     for (final b in p.buildings)
                       Padding(padding: const EdgeInsets.only(bottom: BillySpace.md), child: _BuildingCard(building: b)),
+                  if (!p.loadingBuildings && p.buildingsError == null)
+                    TextButton.icon(onPressed: () => _showAddBuilding(context), icon: const Icon(Icons.add_rounded), label: const Text('건물 추가')),
                 ],
               ),
             ),
@@ -119,13 +104,6 @@ class _BuildingCard extends StatelessWidget {
       onTap: () => context.go('/b/${b.buildingId}/home'),
       child: Row(
         children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(color: BillyColors.primarySoft, borderRadius: BorderRadius.circular(BillyRadius.md)),
-            child: const Icon(Icons.apartment_rounded, color: BillyColors.primary),
-          ),
-          const SizedBox(width: BillySpace.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -212,7 +190,7 @@ class _AddBuildingSheetState extends State<_AddBuildingSheet> {
       });
       if (!mounted) return;
       Navigator.pop(context);
-      context.go('/b/${b.buildingId}/units');
+      context.go('/b/${b.buildingId}/settings/units');
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);

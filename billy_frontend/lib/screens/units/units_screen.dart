@@ -19,7 +19,7 @@ class UnitsScreen extends StatelessWidget {
     final totalArea = p.units.fold(0.0, (s, u) => s + u.area);
     final meters = p.units.fold(0, (s, u) => s + u.meters.length);
     return Scaffold(
-      appBar: buildingAppBar(context, '호실', actions: [
+      appBar: buildingAppBar(context, '호실', back: '/b/${p.buildingId}/settings', actions: [
         TextButton.icon(onPressed: () => _addUnit(context), icon: const Icon(Icons.add_rounded), label: const Text('호실 추가')),
         const SizedBox(width: BillySpace.xs),
       ]),
@@ -29,7 +29,6 @@ class UnitsScreen extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.lg, BillySpace.gutter, BillySpace.xxxl),
           children: [
             ContentWidth(
-              max: 900,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -51,33 +50,14 @@ class UnitsScreen extends StatelessWidget {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                width: 52,
-                                padding: const EdgeInsets.symmetric(vertical: BillySpace.sm),
-                                decoration: BoxDecoration(color: BillyColors.primarySoft, borderRadius: BorderRadius.circular(BillyRadius.md)),
-                                child: Text('${u.unitNumber}', textAlign: TextAlign.center, style: BillyText.bodyStrong.copyWith(color: BillyColors.primaryDark)),
-                              ),
+                              SizedBox(width: 52, child: Text('${u.unitNumber}', style: BillyText.bodyStrong)),
                               const SizedBox(width: BillySpace.md),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(u.name.isEmpty ? '(이름 없음)' : u.name, style: BillyText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                    DotLine(['면적 ${num2(u.area)}m²', if (u.baseCost > 0) '고정 금액 ${wonText(u.baseCost)}', if (u.floor != null) '${u.floor}층']),
-                                    const SizedBox(height: BillySpace.sm),
-                                    Wrap(spacing: BillySpace.xs, runSpacing: BillySpace.xs, children: [
-                                      for (final m in u.meters)
-                                        StatusChip(
-                                          [
-                                            m.label.isEmpty ? '계량기' : m.label,
-                                            if (m.measureMultiply != 1) '×${num2(m.measureMultiply)}',
-                                            if (m.strictWater > 0) '수도 고정 ${num2(m.strictWater)}',
-                                            if (m.strictElectricity > 0) '전기 고정 ${num2(m.strictElectricity)}',
-                                          ].join(' '),
-                                          tone: Tone.neutral,
-                                          icon: Icons.speed_rounded,
-                                        ),
-                                    ]),
+                                    DotLine(['${num2(u.area)}m²', '계량기 ${u.meters.length}개', if (u.floor != null) '${u.floor}층']),
                                   ],
                                 ),
                               ),

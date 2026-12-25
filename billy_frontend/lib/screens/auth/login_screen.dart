@@ -54,82 +54,46 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(gradient: BillyColors.headerGradient),
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(BillySpace.xxl),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(BillySpace.xxl),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: AutofillGroup(
               child: Column(
-                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 로고
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      color: BillyColors.surface,
-                      borderRadius: BorderRadius.circular(BillyRadius.xl),
-                      boxShadow: BillyColors.glow(BillyColors.textPrimary),
-                    ),
-                    child: const Icon(Icons.apartment_rounded, size: 38, color: BillyColors.primary),
+                  Text('Billy', textAlign: TextAlign.center, style: BillyText.display),
+                  const SizedBox(height: BillySpace.xxxl),
+                  TextField(
+                    controller: _username,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    autofillHints: const [AutofillHints.username],
+                    decoration: const InputDecoration(labelText: '아이디'),
+                    textInputAction: TextInputAction.next,
                   ),
-                  const SizedBox(height: BillySpace.lg),
-                  Text('Billy', style: BillyText.display.copyWith(color: BillyColors.onDark, fontSize: 32)),
-                  const SizedBox(height: BillySpace.xs),
-                  Text('검침부터 명세서까지, 우리 건물 방식대로', style: BillyText.body.copyWith(color: BillyColors.onDarkMuted)),
-                  const SizedBox(height: BillySpace.xxl),
-                  // 로그인 카드
-                  Container(
-                    decoration: BoxDecoration(color: BillyColors.surface, borderRadius: BorderRadius.circular(BillyRadius.xl)),
-                    padding: const EdgeInsets.all(BillySpace.xl),
-                    child: AutofillGroup(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            controller: _username,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            autofillHints: const [AutofillHints.username],
-                            decoration: const InputDecoration(labelText: '아이디', prefixIcon: Icon(Icons.person_outline, size: 20)),
-                            textInputAction: TextInputAction.next,
-                          ),
-                          const SizedBox(height: BillySpace.md),
-                          TextField(
-                            controller: _password,
-                            obscureText: !_showPassword,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            autofillHints: const [AutofillHints.password],
-                            decoration: InputDecoration(
-                              labelText: '비밀번호',
-                              prefixIcon: const Icon(Icons.lock_outline, size: 20),
-                              suffixIcon: ExcludeFocus(
-                                child: IconButton(
-                                  tooltip: _showPassword ? '가리기' : '보이기',
-                                  icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20),
-                                  onPressed: () => setState(() => _showPassword = !_showPassword),
-                                ),
-                              ),
-                            ),
-                            onSubmitted: (_) => _login(),
-                          ),
-                          const SizedBox(height: BillySpace.xl),
-                          SizedBox(
-                            height: 50,
-                            child: FilledButton(
-                              onPressed: _loading ? null : _login,
-                              child: _loading
-                                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: BillyColors.onDark))
-                                  : const Text('로그인'),
-                            ),
-                          ),
-                        ],
+                  const SizedBox(height: BillySpace.md),
+                  TextField(
+                    controller: _password,
+                    obscureText: !_showPassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    autofillHints: const [AutofillHints.password],
+                    decoration: InputDecoration(
+                      labelText: '비밀번호',
+                      suffixIcon: ExcludeFocus(
+                        child: IconButton(
+                          tooltip: _showPassword ? '가리기' : '보이기',
+                          icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20),
+                          onPressed: () => setState(() => _showPassword = !_showPassword),
+                        ),
                       ),
                     ),
+                    onSubmitted: (_) => _login(),
                   ),
+                  const SizedBox(height: BillySpace.xl),
+                  AsyncButton(label: '로그인', onPressed: _login),
                 ],
               ),
             ),
