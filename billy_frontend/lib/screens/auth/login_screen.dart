@@ -6,6 +6,7 @@ import '../../services/api_service.dart';
 import '../../services/auth_service.dart';
 import '../../providers/app_provider.dart';
 import '../../widgets/common.dart';
+import '../../widgets/privacy_link.dart';
 import '../../widgets/ui.dart' show errorText;
 import '../../app/router.dart';
 
@@ -94,6 +95,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: BillySpace.xl),
                   AsyncButton(label: '로그인', onPressed: _login),
+                  const SizedBox(height: BillySpace.md),
+                  const PrivacyLink(),
                 ],
               ),
             ),

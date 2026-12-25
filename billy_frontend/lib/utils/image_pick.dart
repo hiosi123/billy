@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'photo_consent.dart';
 
 /// 고지서·검침표 사진을 골라 base64 로 반환(취소 시 빈 리스트). 여러 장을 한 번에 고를 수 있다.
-/// 앱에서는 바로 찍을지 고를지 묻는다(웹은 브라우저가 알아서 묻는다).
+/// 사진은 외부 AI 가 읽으므로 처음 한 번 동의를 받는다. 앱에서는 바로 찍을지 고를지 묻는다(웹은 브라우저가 알아서 묻는다).
 Future<List<({String data, String media})>> pickImagesBase64(BuildContext context, {double maxWidth = 2400}) async {
+  if (!await ensurePhotoConsent(context) || !context.mounted) return const [];
   var camera = false;
   if (!kIsWeb) {
     final picked = await showModalBottomSheet<bool>(
