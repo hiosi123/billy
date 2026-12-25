@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
 import { BuildingAccessGuard } from '../access/building-access.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthUser, CurrentUser } from '../common/current-user.decorator';
@@ -25,6 +25,11 @@ export class ReadRequestsController {
   @Get()
   list(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string) {
     return this.service.list(buildingId, month);
+  }
+
+  @Delete(':id')
+  remove(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string, @Param('id', ParseIntPipe) id: number) {
+    return this.service.remove(buildingId, month, id);
   }
 }
 

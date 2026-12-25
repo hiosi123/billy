@@ -151,6 +151,10 @@ class ApiService {
   Future<void> createReadRequest(int buildingId, String month, List<String> photos) async =>
       await _post('/buildings/$buildingId/months/$month/read-requests', {'photos': photos});
 
+  /// 저장하지 않을 읽기 결과를 사진과 함께 서버에서 지운다.
+  Future<void> deleteReadRequest(int buildingId, String month, int id) async =>
+      await _delete('/buildings/$buildingId/months/$month/read-requests/$id');
+
   // ── S3 사진 업로드 (presigned URL 방식) ─────────────────────────────────
   Future<Map<String, String>> _presignedUrl(String folder, String contentType) async {
     final data = await _post('/upload/presigned-url', {'folder': folder, 'contentType': contentType}) as Map;

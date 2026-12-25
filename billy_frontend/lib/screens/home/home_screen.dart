@@ -335,9 +335,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _dropDraft() async {
     final d = _draft!;
-    final ok = await confirmAction(context, title: '이 결과를 지울까요?', message: '읽은 값을 저장하지 않고 사진 올리기로 돌아갑니다.', ok: '지우기');
+    final ok = await confirmAction(context, title: '이 결과를 지울까요?', message: '올린 사진과 읽은 값을 지우고 사진 올리기로 돌아갑니다.', ok: '지우기');
     if (!ok || !mounted) return;
-    await ReadHandled.add([for (final r in d.requests) r.id]);
+    final p = context.read<AppProvider>();
+    final bid = p.buildingId!;
+    final month = _month;
+    try {
+      for (final r in d.requests) {
+        await p.api.deleteReadRequest(bid, month, r.id);
+        await ReadHandled.add([r.id]);
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e), error: true);
+    }
     await _load();
   }
 
