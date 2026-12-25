@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/bill_photo.dart';
 import '../../models/plan.dart';
+import '../../models/read_request.dart';
 import '../../models/v2.dart';
 import '../../providers/app_provider.dart';
 import '../../services/api_service.dart';
@@ -11,6 +12,7 @@ import '../../utils/format.dart';
 import '../../utils/image_pick.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import 'photo_read_card.dart';
 import 'settle_screen.dart' show SettleDraft;
 
 /// 정산 2단계 — 고지서 금액. 요금표가 요구하는 칸만 나온다(항목을 바꾸면 칸도 바뀐다).
@@ -47,15 +49,18 @@ class _InvoiceStepState extends State<InvoiceStep> {
   List<_DirectSection> _direct = [];
   BillPhoto? _waterPhoto;
   final List<BillPhoto> _elecPhotos = [];
+  /// 올린 사진에서 채운 고지서 사진이 아직 저장되지 않았다(이미 S3 에 있어 base64 로는 알 수 없다).
+  bool _photosFilled = false;
   /// 고친 게 있나 — 칸 글이 저장된 값과 다르거나, 찍은 고지서 사진이 아직 안 올라갔다.
   /// (예전엔 칸을 누르기만 해도 '고침'이 돼 빈 달에 0이 저장되고 '입력됨'으로 보였다)
   bool get _dirty =>
-      _allFields.any((f) => f.ctl.text != f.saved) || _waterPhoto?.base64 != null || _elecPhotos.any((ph) => ph.base64 != null);
+      _photosFilled || _allFields.any((f) => f.ctl.text != f.saved) || _waterPhoto?.base64 != null || _elecPhotos.any((ph) => ph.base64 != null);
 
   void _markSaved() {
     for (final f in _allFields) {
       f.saved = f.ctl.text;
     }
+    _photosFilled = false;
   }
 
   @override
@@ -71,6 +76,7 @@ class _InvoiceStepState extends State<InvoiceStep> {
         }
         _waterPhoto = _waterPhoto?.base64 != null ? null : _waterPhoto;
         _elecPhotos.removeWhere((ph) => ph.base64 != null);
+        _photosFilled = false;
       },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
@@ -148,6 +154,7 @@ class _InvoiceStepState extends State<InvoiceStep> {
       setState(() {
         _fields = fields;
         _direct = direct;
+        _photosFilled = false;
         _waterPhoto = (inputs.waterPhoto?.isNotEmpty ?? false) ? BillPhoto.fromStored(inputs.waterPhoto!) : null;
         _elecPhotos
           ..clear()
@@ -216,6 +223,44 @@ class _InvoiceStepState extends State<InvoiceStep> {
   Future<void> _saveAndNext() async {
     if (_dirty && !await _save(quiet: true)) return;
     widget.onNext();
+  }
+
+  // ── 올린 사진에서 읽은 금액 채우기 ──
+  /// 읽은 값 가운데 이 요금표가 받는 칸.
+  List<(_Field, num)> _readable(ReadRequest r) => [
+        for (final inv in r.invoices.values)
+          for (final e in inv.values.entries)
+            for (final f in _fields)
+              if (f.key == e.key) (f, e.value),
+      ];
+
+  /// 저장은 하지 않는다 — 사람이 확인하고 '저장'을 누른다.
+  void _fillFrom(ReadRequest r) {
+    if (_loading || _error != null) return;
+    final list = _readable(r);
+    List<BillPhoto> photosOf(String kind) => [
+          for (final n in r.invoices[kind]?.photos ?? const <int>[])
+            if (r.photoUrl(n) != null) BillPhoto(url: r.photoUrl(n)),
+        ];
+    var changed = 0;
+    setState(() {
+      for (final (f, v) in list) {
+        final before = _parse(f.ctl);
+        if (before != null && before != v) changed++;
+        f.ctl.text = f.unit == '원' ? money(v) : num2(v);
+      }
+      final water = photosOf('water');
+      if (water.isNotEmpty) _waterPhoto = water.first;
+      final elec = photosOf('electricity');
+      if (elec.isNotEmpty) {
+        _elecPhotos
+          ..clear()
+          ..addAll(elec);
+      }
+      _photosFilled = _photosFilled || water.isNotEmpty || elec.isNotEmpty;
+    });
+    final note = changed > 0 ? ' 원래 있던 값과 다른 칸이 $changed곳 있습니다.' : '';
+    showSnack(context, '고지서 ${list.length}칸을 채웠습니다.$note 확인한 뒤 저장해 주세요');
   }
 
   // ── 고지서 사진 → AI 인식(기존 API) ──
@@ -300,6 +345,13 @@ class _InvoiceStepState extends State<InvoiceStep> {
                     else if (_error != null)
                       ErrorBanner(message: '이 달 입력값을 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
                     else ...[
+                      if (hasElec || hasWater)
+                        PhotoReadCard(
+                          month: widget.month,
+                          countFor: (r) => _readable(r).length,
+                          onFill: _fillFrom,
+                          elsewhere: '이 사진에는 고지서 금액이 없습니다. 검침값은 앞 단계에서 채울 수 있습니다.',
+                        ),
                       if (hasElec || hasWater)
                         BillyCard(
                           color: BillyColors.primarySoft,

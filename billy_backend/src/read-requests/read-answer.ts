@@ -12,6 +12,8 @@ const USAGE_JUMP = 3;
 export interface InvoiceAnswer {
   values: ReadNumbers;
   evidence: ReadNumbers;
+  /** 이 고지서가 찍힌 사진 번호(1부터). 화면이 그달 고지서 사진으로 보관한다. */
+  photos: number[];
 }
 
 export interface MeterReading {
@@ -20,6 +22,8 @@ export interface MeterReading {
   value: number;
   /** 검침표에서 바로 앞 달 칸에 적힌 값. 저장된 지난달 값과 맞대 본다. 계량기 사진이면 null. */
   before: number | null;
+  /** 이 값을 읽은 사진 번호(1부터). */
+  photo: number | null;
   /** 글씨가 겹치거나 흐려 사람이 꼭 봐야 하는 칸. */
   unsure: boolean;
   note: string | null;
@@ -53,7 +57,12 @@ export interface AnswerChecks {
 }
 
 /** 답 모양이 맞는지 보고 정해진 칸만 남긴다. */
-export function parseAnswer(raw: Record<string, unknown>, meters: MeterInfo[]): ReadAnswer {
+export function parseAnswer(raw: Record<string, unknown>, meters: MeterInfo[], photoCount: number): ReadAnswer {
+  const photo = (v: unknown, name: string): number | null => {
+    if (v === undefined || v === null) return null;
+    if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > photoCount) throw new BadRequestException(`${name} 는 1~${photoCount} 사이의 사진 번호여야 합니다`);
+    return v as number;
+  };
   const invoicesIn = isObject(raw.invoices) ? raw.invoices : {};
   const invoice = (kind: Utility): InvoiceAnswer | null => {
     const v = invoicesIn[kind];
@@ -62,6 +71,7 @@ export function parseAnswer(raw: Record<string, unknown>, meters: MeterInfo[]): 
     return {
       values: pick(READ_SPECS[kind].values, v.values),
       evidence: pick(READ_SPECS[kind].evidence, isObject(v.evidence) ? v.evidence : {}),
+      photos: (Array.isArray(v.photos) ? v.photos : []).map((n) => photo(n, `invoices.${kind}.photos`)).filter((n) => n !== null),
     };
   };
   const known = new Set(meters.map((m) => m.meterId));
@@ -72,7 +82,15 @@ export function parseAnswer(raw: Record<string, unknown>, meters: MeterInfo[]): 
     if (!UTILITIES.includes(r.type as Utility)) throw new BadRequestException(`${at}.type 은 water 나 electricity 여야 합니다`);
     const value = measure(r.value, `${at}.value`);
     if (value === null) throw new BadRequestException(`${at}.value 가 없습니다. 못 읽은 칸은 빼고 leftovers 에 적어 주세요`);
-    return { meterId, type: r.type as Utility, value, before: measure(r.before, `${at}.before`), unsure: r.unsure === true, note: text(r.note) };
+    return {
+      meterId,
+      type: r.type as Utility,
+      value,
+      before: measure(r.before, `${at}.before`),
+      photo: photo(r.photo, `${at}.photo`),
+      unsure: r.unsure === true,
+      note: text(r.note),
+    };
   });
   const seen = new Set<string>();
   for (const r of readings) {
@@ -118,19 +136,19 @@ export function checkAnswer(answer: ReadAnswer, meters: MeterInfo[]): AnswerChec
     if (r.unsure) warnings.push(`${name}: 글씨가 분명하지 않습니다${r.note ? ` (${r.note})` : ''}`);
     if (last === undefined) continue;
     if (r.before !== null && Math.abs(r.before - last) > 0.005) {
-      warnings.push(`${name}: 저장된 지난달 지침 ${fmt(last)} 이(가) 검침표의 ${fmt(r.before)} 와(과) 다릅니다`);
+      warnings.push(`${name}: 지난달 지침이 다릅니다 — 저장값 ${fmt(last)}, 검침표 ${fmt(r.before)}`);
     }
     const guess = suggestReading(r.value, last);
-    const maybe = guess === null ? '' : `. ${fmt(guess)} 이(가) 아닌지 봐 주세요`;
+    const maybe = guess === null ? '' : ` (혹시 ${fmt(guess)}?)`;
     if (r.value < last) {
-      problems.push(`${name}: 지침 ${fmt(r.value)} 이(가) 지난달 ${fmt(last)} 보다 작습니다${maybe}`);
+      problems.push(`${name}: 지침이 지난달보다 작습니다 — 지난달 ${fmt(last)}, 이번 ${fmt(r.value)}${maybe}`);
     } else if (guess !== null) {
-      problems.push(`${name}: 지침 ${fmt(r.value)} 이(가) 지난달 ${fmt(last)} 보다 너무 큽니다${maybe}`);
+      problems.push(`${name}: 지침이 지난달보다 너무 큽니다 — 지난달 ${fmt(last)}, 이번 ${fmt(r.value)}${maybe}`);
     } else if (past.length > 1) {
       const before = last - past.at(-2)!;
       const now = r.value - last;
       if (before > 0 && now > before * USAGE_JUMP) {
-        warnings.push(`${name}: 이번 사용량(배수 곱하기 전) ${fmt(now)} 이(가) 지난번 ${fmt(before)} 의 ${USAGE_JUMP}배를 넘습니다`);
+        warnings.push(`${name}: 사용량이 지난번의 ${USAGE_JUMP}배를 넘습니다 — 지난번 ${fmt(before)}, 이번 ${fmt(now)}(배수 곱하기 전)`);
       }
     }
   }

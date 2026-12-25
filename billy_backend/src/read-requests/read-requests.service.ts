@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { LEGACY_COLUMNS } from '../billing/months.service';
@@ -49,6 +50,7 @@ export class ReadRequestsService {
     private readonly migrations: MigrationService,
     private readonly photoUrls: PhotoUrlService,
     private readonly trigger: RoutineTriggerService,
+    private readonly config: ConfigService,
   ) {}
 
   // ── 화면 ────────────────────────────────────────────────
@@ -71,7 +73,7 @@ export class ReadRequestsService {
     return this.toView(rows[0]);
   }
 
-  /** 그달의 읽기 요청, 새것부터. */
+  /** 그달의 읽기 요청, 새것부터. enabled 가 false 면 읽을 루틴이 없으니 화면은 이 기능을 감춘다. */
   async list(buildingId: number, month: string) {
     this.assertReady();
     this.assertMonth(month);
@@ -81,7 +83,7 @@ export class ReadRequestsService {
       `SELECT * FROM read_requests WHERE building_id = $1 AND charge_month = $2 ORDER BY request_id DESC LIMIT 50`,
       [buildingId, month],
     );
-    return Promise.all(rows.map((r) => this.toView(r)));
+    return { enabled: !!this.config.get<string>('READ_RUNNER_TOKEN')?.trim(), requests: await Promise.all(rows.map((r) => this.toView(r))) };
   }
 
   private async toView(r: Row) {
@@ -155,14 +157,14 @@ export class ReadRequestsService {
   async check(id: number, leaseToken: string, answer: Record<string, unknown>) {
     const row = await this.leased(id, leaseToken);
     const meters = await this.meters(row);
-    return checkAnswer(parseAnswer(answer, meters), meters);
+    return checkAnswer(parseAnswer(answer, meters, row.photos.length), meters);
   }
 
   /** 답 올리기. 검산이 안 맞아도 받는다 — 사람이 볼 때 어디가 의심되는지 함께 보인다. */
   async submit(id: number, leaseToken: string, answer: Record<string, unknown>) {
     const row = await this.leased(id, leaseToken);
     const meters = await this.meters(row);
-    const result = parseAnswer(answer, meters);
+    const result = parseAnswer(answer, meters, row.photos.length);
     const checks = checkAnswer(result, meters);
     await this.finish(id, leaseToken, 'done', { result, checks });
     return { status: 'done', checks };

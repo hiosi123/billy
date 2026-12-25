@@ -7,12 +7,14 @@ import '../../providers/app_provider.dart';
 import '../../services/api_service.dart';
 import '../../models/bill.dart';
 import '../../models/bill_photo.dart';
+import '../../models/read_request.dart';
 import '../../models/room.dart';
 import '../../utils/format.dart';
 import '../../utils/image_pick.dart';
 import '../../utils/meter_check.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import 'photo_read_card.dart';
 import 'settle_screen.dart' show SettleDraft;
 
 /// 정산 1단계 — 검침. 호실별로 계량기를 묶어 보여 주고, 저장 전에 빈칸·소수점·감소를 확인한다.
@@ -440,6 +442,31 @@ class _ReadingsStepState extends State<ReadingsStep> {
     }
   }
 
+  /// 올린 사진에서 읽은 지침 중 이 건물 계량기 것.
+  List<MeterRead> _readable(ReadRequest r) {
+    final ids = {for (final room in context.read<AppProvider>().rooms) room.roomId};
+    return [for (final m in r.readings) if (ids.contains(m.meterId)) m];
+  }
+
+  /// 읽은 지침을 칸에 넣는다. 저장은 하지 않는다 — 사람이 확인하고 '모두 저장'을 누른다.
+  void _fillFrom(ReadRequest r) {
+    if (!_ready || _saving) return;
+    final list = _readable(r);
+    var changed = 0;
+    setState(() {
+      for (final m in list) {
+        final ctl = _ctl(m.type == 'water' ? _water : _elec, m.meterId);
+        final text = num2(m.value);
+        if (ctl.text.trim().isNotEmpty && _parse(ctl) != m.value) changed++;
+        ctl.text = text;
+        final url = r.photoUrl(m.photo);
+        if (url != null) _photos['${m.meterId}-${m.type}'] = BillPhoto(url: url);
+      }
+    });
+    final note = changed > 0 ? ' 원래 있던 값과 다른 칸이 $changed곳 있습니다.' : '';
+    showSnack(context, '지침 ${list.length}칸을 채웠습니다.$note 확인한 뒤 저장해 주세요');
+  }
+
   /// 계량기 사진 촬영/선택 → AI OCR → 지침 필드 자동 입력 + 사진 보존(화면 확인용).
   Future<void> _pickAndRead(String type, int roomId, TextEditingController ctl, double? lastValue) async {
     ({String data, String media})? got;
@@ -499,6 +526,13 @@ class _ReadingsStepState extends State<ReadingsStep> {
                     Text(keepAll('계량기 지침을 넣으면 지난달 대비 사용량이 바로 보입니다. 사진을 찍으면 AI 가 숫자를 읽어 줍니다.'),
                         style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
                     const SizedBox(height: BillySpace.md),
+                    if (_ready && p.rooms.isNotEmpty)
+                      PhotoReadCard(
+                        month: widget.month,
+                        countFor: (r) => _readable(r).length,
+                        onFill: _fillFrom,
+                        elsewhere: '이 사진에는 검침값이 없습니다. 고지서 금액은 다음 단계에서 채울 수 있습니다.',
+                      ),
                     if (_loading)
                       const LoadingView()
                     else if (_loadFailed)

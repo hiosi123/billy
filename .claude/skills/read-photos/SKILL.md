@@ -22,16 +22,17 @@ description: 빌리에 올라온 고지서·손글씨 검침표·계량기 사�
 ```json
 {
   "invoices": {
-    "water": { "values": { "W_TOTAL": 1033360 }, "evidence": { "base": 3400 } },
+    "water": { "values": { "W_TOTAL": 1033360 }, "evidence": { "base": 3400 }, "photos": [3] },
     "electricity": null
   },
   "readings": [
-    { "meterId": 12, "type": "electricity", "value": 7628.71, "before": 7502.16, "unsure": false, "note": null }
+    { "meterId": 12, "type": "electricity", "value": 7628.71, "before": 7502.16, "photo": 1, "unsure": false, "note": null }
   ],
   "leftovers": [{ "label": "지하", "value": 5014.57, "note": "빌리에 없는 계량기" }]
 }
 ```
 사진에 없는 부분은 `null` 이나 `[]`. 숫자는 쉼표 없이 숫자로. 못 읽은 값은 지어내지 않는다.
+`photos` · `photo` 는 그 값을 읽은 사진 번호다(`photo_3.jpg` 면 3).
 
 ## 고지서
 요청의 `invoiceFields` 에 칸마다 어디에서 읽는지 적혀 있다. `values` 는 정산에 쓰는 값, `evidence` 는 검산용이다. 고지서에 없는 칸은 null.

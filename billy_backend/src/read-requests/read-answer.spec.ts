@@ -12,7 +12,7 @@ const meters: MeterInfo[] = [
   },
   { meterId: 3, name: '천리안안과-3', unitNumber: 201, history: [{ month: '202610', water: 2633, electricity: 0 }] },
 ];
-const check = (readings: object[]) => checkAnswer(parseAnswer({ readings }, meters), meters);
+const check = (readings: object[]) => checkAnswer(parseAnswer({ readings }, meters, 1), meters);
 
 describe('사진에서 읽은 답', () => {
   it('검침표대로 읽었으면 통과', () => {
@@ -34,7 +34,7 @@ describe('사진에서 읽은 답', () => {
   it('검침표의 지난달 칸과 저장값이 다르면 사람에게 알린다', () => {
     const c = check([{ meterId: 2, type: 'electricity', value: 114765.4, before: 112643.9 }]);
     expect(c.ok).toBe(true);
-    expect(c.warnings).toEqual(['행복마당 전기: 저장된 지난달 지침 112,073.7 이(가) 검침표의 112,643.9 와(과) 다릅니다']);
+    expect(c.warnings).toEqual(['행복마당 전기: 지난달 지침이 다릅니다 — 저장값 112,073.7, 검침표 112,643.9']);
   });
 
   it('지난달보다 작은 지침은 문제, 0 으로 저장된 빈칸은 견주지 않는다', () => {
@@ -49,17 +49,20 @@ describe('사진에서 읽은 답', () => {
   });
 
   it('모양이 틀린 답은 받지 않는다', () => {
-    const bad = (raw: Record<string, unknown>) => () => parseAnswer(raw, meters);
+    const bad = (raw: Record<string, unknown>) => () => parseAnswer(raw, meters, 1);
     expect(bad({})).toThrow('읽은 값이 없습니다');
     expect(bad({ readings: [{ meterId: 9, type: 'water', value: 1 }] })).toThrow('이 건물 계량기가 아닙니다');
     expect(bad({ readings: [{ meterId: 1, type: 'gas', value: 1 }] })).toThrow('type');
     expect(bad({ readings: [{ meterId: 1, type: 'water', value: '6494' }] })).toThrow('숫자');
     expect(bad({ readings: [{ meterId: 1, type: 'water', value: 1 }, { meterId: 1, type: 'water', value: 2 }] })).toThrow('두 번');
     expect(bad({ invoices: { water: { values: { W_TOTAL: -1 } } } })).toThrow('W_TOTAL');
+    expect(bad({ readings: [{ meterId: 1, type: 'water', value: 1, photo: 2 }] })).toThrow('사진 번호');
   });
 
   it('고지서와 검침이 섞여 와도 한 답에 담는다', () => {
-    const a = parseAnswer({ invoices: { electricity: { values: { E_COST: 2545425, E_USAGE: 13124 } } }, readings: [{ meterId: 1, type: 'water', value: 6494 }] }, meters);
+    const a = parseAnswer({ invoices: { electricity: { values: { E_COST: 2545425, E_USAGE: 13124 }, photos: [1, 2] } }, readings: [{ meterId: 1, type: 'water', value: 6494, photo: 3 }] }, meters, 3);
+    expect(a.invoices.electricity?.photos).toEqual([1, 2]);
+    expect(a.readings[0].photo).toBe(3);
     expect(a.invoices.water).toBeNull();
     expect(checkAnswer(a, meters).skipped).toEqual(['전기 청구금액 합계', '전기 사용량 합계']);
   });
