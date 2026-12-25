@@ -6,15 +6,14 @@ import '../../models/building.dart';
 import '../../providers/app_provider.dart';
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/last_building.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 
-/// 건물 목록. 건물이 하나뿐이면 바로 그 건물로 들어간다(처음 열 때만).
+/// 건물 목록. 주소를 그냥 열면 마지막에 본 건물(하나뿐이면 그 건물)로 바로 들어가고, [list] 면 목록에 머문다.
 class BuildingsScreen extends StatefulWidget {
-  const BuildingsScreen({super.key});
-
-  /// 건물이 하나면 처음 한 번만 바로 들어간다 — 로그아웃·세션 만료 때 다시 켠다.
-  static bool autoOpened = false;
+  final bool list;
+  const BuildingsScreen({super.key, this.list = false});
 
   @override
   State<BuildingsScreen> createState() => _BuildingsScreenState();
@@ -29,10 +28,11 @@ class _BuildingsScreenState extends State<BuildingsScreen> {
       final p = context.read<AppProvider>();
       await p.loadBuildings();
       if (!mounted) return;
-      if (!BuildingsScreen.autoOpened && p.buildings.length == 1 && p.buildingsError == null) {
-        BuildingsScreen.autoOpened = true;
-        context.go('/b/${p.buildings.first.buildingId}');
-      }
+      if (widget.list || p.buildingsError != null) return;
+      final last = await LastBuilding.load();
+      if (!mounted) return;
+      final to = p.buildings.length == 1 ? p.buildings.first : p.buildings.where((b) => b.buildingId == last).firstOrNull;
+      if (to != null) context.go('/b/${to.buildingId}');
     });
   }
 

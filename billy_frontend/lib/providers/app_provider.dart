@@ -3,6 +3,7 @@ import '../services/api_service.dart';
 import '../models/building.dart';
 import '../models/floor.dart';
 import '../models/room.dart';
+import '../utils/last_building.dart';
 import '../models/v2.dart';
 import '../utils/format.dart';
 import '../widgets/ui.dart' show MonthStepper;
@@ -78,6 +79,7 @@ class AppProvider extends ChangeNotifier {
       floors = results[1] as List<Floor>;
       rooms = results[2] as List<Room>;
       units = results[3] as List<UnitV2>;
+      LastBuilding.save(id);
       workingMonth = _workingMonthFrom((results[4] as ({int meters, List<MonthStatus> months})).months);
     } catch (e) {
       if (seq != _openSeq) return;

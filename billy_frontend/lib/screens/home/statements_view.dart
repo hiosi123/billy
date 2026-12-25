@@ -90,58 +90,121 @@ class _StatementsViewState extends State<StatementsView> {
     }
   }
 
+  /// 남은 곳을 한꺼번에 — 통장을 보고 다 들어온 달에. 되돌리면 이번에 적은 것만 돌아간다.
+  Future<void> _receivedAll() async {
+    final left = [for (final s in _items ?? <UnitBill>[]) if (!s.paid) s];
+    final ok = await confirmAction(context,
+        title: '남은 ${left.length}곳을 모두 받았나요?', message: '${wonText(left.fold(0.0, (a, s) => a + s.unpaid))}을 오늘 받은 것으로 적습니다.', ok: '모두 받음');
+    if (!ok || !mounted) return;
+    final done = await _recordAll(left, (s) => (s.due, todayText()));
+    if (!mounted || done.isEmpty) return;
+    showSnack(context, '${done.length}곳 받음', action: (label: '되돌리기', run: () => _recordAll(done, (s) => (s.paidAmount, s.paidAt))));
+  }
+
+  /// 여러 곳을 차례로 적고, 적은 것의 옛 모습을 돌려준다. 하나가 안 되면 거기서 멈춘다.
+  Future<List<UnitBill>> _recordAll(List<UnitBill> bills, (double, String?) Function(UnitBill) to) async {
+    final p = context.read<AppProvider>();
+    final bid = p.buildingId!;
+    final done = <UnitBill>[];
+    setState(() => _busy.addAll([for (final s in bills) s.statementId!]));
+    try {
+      for (final s in bills) {
+        final (amount, at) = to(s);
+        final r = await p.api.recordPayment(bid, s.statementId!, paidAmount: amount, paidAt: at, memo: s.memo);
+        done.add(s);
+        if (mounted) _replace(r);
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e), error: true);
+    } finally {
+      _busy.removeAll([for (final s in bills) s.statementId]);
+      if (mounted) setState(() {});
+    }
+    return done;
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = _items ?? const <UnitBill>[];
     final due = items.fold(0.0, (s, x) => s + x.due);
     final left = items.fold(0.0, (s, x) => s + x.unpaid);
     final waiting = items.where((x) => !x.paid).length;
-    return Column(children: [
-      Expanded(
-        child: RefreshIndicator(
-          onRefresh: _load,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.xl, BillySpace.gutter, BillySpace.xl),
-            children: [
-              ContentWidth(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (_error != null)
-                    ErrorBanner(message: '명세서를 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
-                  else if (_items == null)
-                    const LoadingView()
-                  else ...[
-                    Text(waiting == 0 ? '모두 받았습니다' : '받을 돈 · $waiting곳', style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
-                    Align(alignment: Alignment.centerLeft, child: MoneyText(waiting == 0 ? due : left, size: 36)),
-                    const SizedBox(height: BillySpace.md),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: due <= 0 ? 1 : (due - left) / due,
-                        minHeight: 8,
-                        color: BillyColors.success,
-                        backgroundColor: BillyColors.border,
-                        semanticsLabel: '받은 비율',
-                      ),
-                    ),
-                    const SizedBox(height: BillySpace.sm),
-                    Text(keepAll('전체 ${wonText(due)} 중 ${wonText(due - left)} 받음'), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-                    const SizedBox(height: BillySpace.lg),
-                    for (final s in items)
-                      _ReceiveRow(
-                        s,
-                        busy: _busy.contains(s.statementId),
-                        onOpen: () => context.go('/b/${context.read<AppProvider>().buildingId}/unit/${s.unitNumber}?m=${widget.month}'),
-                        onReceived: () => _received(s),
-                      ),
-                  ],
-                ]),
-              ),
-            ],
+    if (_error != null || _items == null) {
+      return SplitPage(
+        onRefresh: _load,
+        lead: _error != null ? ErrorBanner(message: '명세서를 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load) : const LoadingView(),
+        body: const SizedBox.shrink(),
+      );
+    }
+    final wide = isWide(context);
+    return SplitPage(
+      onRefresh: _load,
+      label: items.isEmpty ? null : '엑셀 명세서 받기',
+      onPressed: _excel,
+      leadWidth: 320,
+      lead: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(waiting == 0 ? '모두 받았습니다' : '받을 돈 · $waiting곳', style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
+        Align(alignment: Alignment.centerLeft, child: MoneyText(waiting == 0 ? due : left, size: 36)),
+        // 아직 하나도 안 적었으면 빈 막대는 말해 주는 것이 없다
+        if (left < due) ...[
+          const SizedBox(height: BillySpace.md),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: due <= 0 ? 1 : (due - left) / due,
+              minHeight: 8,
+              color: BillyColors.success,
+              backgroundColor: BillyColors.border,
+              semanticsLabel: '받은 비율',
+            ),
           ),
-        ),
-      ),
-      if (items.isNotEmpty) BottomAction(label: '엑셀 명세서 받기', onPressed: _excel),
-    ]);
+          const SizedBox(height: BillySpace.sm),
+          Text(keepAll('전체 ${wonText(due)} 중 ${wonText(due - left)} 받음'), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+        ],
+        if (waiting > 1)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: _busy.isEmpty ? _receivedAll : null,
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              child: Text('남은 $waiting곳 모두 받음'),
+            ),
+          ),
+        if (!wide) const SizedBox(height: BillySpace.sm),
+      ]),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (wide && items.any((s) => s.slips.isNotEmpty)) _WideHead([for (final (label, _) in items.first.slips) label]),
+        for (final s in items)
+          _ReceiveRow(
+            s,
+            wide: wide,
+            busy: _busy.contains(s.statementId),
+            onOpen: () => context.go('/b/${context.read<AppProvider>().buildingId}/unit/${s.unitNumber}?m=${widget.month}'),
+            onReceived: () => _received(s),
+          ),
+      ]),
+    );
+  }
+}
+
+/// 넓은 창의 표 머리 — 고지서 두 장의 금액이 어느 것인지.
+class _WideHead extends StatelessWidget {
+  final List<String> slips;
+  const _WideHead(this.slips);
+
+  @override
+  Widget build(BuildContext context) {
+    final style = BillyText.caption.copyWith(color: BillyColors.textSecondary);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: BillySpace.sm),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: BillyColors.border))),
+      child: Row(children: [
+        Expanded(flex: 3, child: Text('호실', style: style)),
+        for (final s in slips) Expanded(flex: 2, child: Text(s, style: style, textAlign: TextAlign.right)),
+        Expanded(flex: 2, child: Text('합계', style: style, textAlign: TextAlign.right)),
+        const SizedBox(width: _ReceiveRow.actionWidth),
+      ]),
+    );
   }
 }
 
@@ -149,9 +212,13 @@ class _StatementsViewState extends State<StatementsView> {
 class _ReceiveRow extends StatelessWidget {
   final UnitBill bill;
   final bool busy;
+  final bool wide;
   final VoidCallback onOpen;
   final VoidCallback onReceived;
-  const _ReceiveRow(this.bill, {required this.busy, required this.onOpen, required this.onReceived});
+
+  /// 넓은 창에서 '받음' 칸의 폭 — 표 머리와 줄을 맞춘다.
+  static const actionWidth = 160.0;
+  const _ReceiveRow(this.bill, {required this.busy, required this.wide, required this.onOpen, required this.onReceived});
 
   @override
   Widget build(BuildContext context) {
@@ -164,30 +231,41 @@ class _ReceiveRow extends StatelessWidget {
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: BillyColors.border))),
         child: Row(children: [
           Expanded(
+            flex: 3,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text(bill.title, style: BillyText.body, maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text(wonText(bill.due), style: BillyText.money(18)),
+              if (!wide) Text(wonText(bill.due), style: BillyText.money(18)),
               if (bill.partlyPaid)
                 Text('${wonText(bill.paidAmount)} 받고 ${wonText(bill.unpaid)} 남음', style: BillyText.caption.copyWith(color: BillyColors.warning)),
               if ((bill.memo ?? '').isNotEmpty) Text(bill.memo!, style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
             ]),
           ),
-          const SizedBox(width: BillySpace.md),
-          if (bill.paid)
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.check_rounded, size: 20, color: BillyColors.success),
-              const SizedBox(width: BillySpace.xs),
-              Text(day == null ? '받음' : '${day.month}월 ${day.day}일', style: BillyText.body.copyWith(color: BillyColors.success)),
-            ])
-          else
-            OutlinedButton(
-              onPressed: busy ? null : onReceived,
-              style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48), padding: const EdgeInsets.symmetric(horizontal: BillySpace.lg)),
-              child: Text('받음', semanticsLabel: '${bill.title} 받음'),
-            ),
-          const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
+          if (wide) ...[
+            for (final (_, amount) in bill.slips) Expanded(flex: 2, child: _cell(MoneyText(amount, size: 16, weight: FontWeight.w400, suffix: ''))),
+            Expanded(flex: 2, child: _cell(MoneyText(bill.due, size: 17))),
+            SizedBox(width: actionWidth, child: Row(mainAxisAlignment: MainAxisAlignment.end, children: _action(day))),
+          ] else ...[
+            const SizedBox(width: BillySpace.md),
+            ..._action(day),
+          ],
         ]),
       ),
     );
   }
+
+  static Widget _cell(Widget child) => Align(alignment: Alignment.centerRight, child: Padding(padding: const EdgeInsets.only(left: BillySpace.md), child: child));
+
+  List<Widget> _action(DateTime? day) => [
+        if (bill.paid) ...[
+          const Icon(Icons.check_rounded, size: 20, color: BillyColors.success),
+          const SizedBox(width: BillySpace.xs),
+          Text(day == null ? '받음' : '${day.month}월 ${day.day}일', style: BillyText.body.copyWith(color: BillyColors.success)),
+        ] else
+          OutlinedButton(
+            onPressed: busy ? null : onReceived,
+            style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48), padding: const EdgeInsets.symmetric(horizontal: BillySpace.lg)),
+            child: Text('받음', semanticsLabel: '${bill.title} 받음'),
+          ),
+        const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
+      ];
 }

@@ -41,6 +41,13 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
-  <script src="flutter_bootstrap.js" async></script>
+  <!-- 아이콘 글꼴은 이름이 그대로인데 빌드마다 쓰는 그림만 담긴다. 브라우저가 옛 글꼴을 쓰면 새 아이콘(설정 단추 등)이 빈칸이 되어, 켤 때마다 새것인지 확인한다. -->
+  <script>
+    fetch('assets/fonts/MaterialIcons-Regular.otf', {cache: 'no-cache'}).catch(function () {}).finally(function () {
+      var s = document.createElement('script');
+      s.src = 'flutter_bootstrap.js';
+      document.body.appendChild(s);
+    });
+  </script>
 </body>
 </html>

@@ -74,7 +74,7 @@ class _UnitScreenState extends State<UnitScreen> {
     final b = _bill;
     final ledger = _ledger;
     return Scaffold(
-      appBar: buildingAppBar(context, b?.title ?? '${widget.unitNumber}호', back: '/b/$bid'),
+      appBar: buildingAppBar(context, b?.title ?? '${widget.unitNumber}호', back: '/b/$bid', content: BillySpace.wideContent),
       body: _error != null
           ? Padding(
               padding: const EdgeInsets.all(BillySpace.gutter),
@@ -83,19 +83,11 @@ class _UnitScreenState extends State<UnitScreen> {
               ? const LoadingView()
               : b == null
                   ? const EmptyView(icon: Icons.receipt_long_outlined, message: '아직 확정한 명세서가 없습니다.')
-                  : Column(children: [
-                      Expanded(
-                        child: ListView(
-                          padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.md, BillySpace.gutter, BillySpace.xl),
-                          children: [ContentWidth(child: _body(b, ledger))],
-                        ),
-                      ),
-                      BottomAction(label: b.paidAmount > 0 ? '입금 기록 고치기' : '입금 기록하기', onPressed: _pay),
-                    ]),
+                  : _page(b, ledger),
     );
   }
 
-  Widget _body(UnitBill b, LedgerV2 ledger) {
+  Widget _page(UnitBill b, LedgerV2 ledger) {
     final mine = [for (final s in ledger.statements) if (s.unitNumber == widget.unitNumber) s];
     final last = mine.where((s) => s.month == MonthStepper.shift(b.month, -1)).firstOrNull;
     final change = BillChange.of(b, last);
@@ -105,7 +97,7 @@ class _UnitScreenState extends State<UnitScreen> {
         .toList();
     final recent = used.length > _months ? used.sublist(used.length - _months) : used;
     final others = [for (final s in mine) if (s.month != b.month) s];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final lead = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(monthLabel(b.month), style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
       Align(alignment: Alignment.centerLeft, child: MoneyText(b.due, size: 36)),
       const SizedBox(height: BillySpace.xs),
@@ -114,8 +106,10 @@ class _UnitScreenState extends State<UnitScreen> {
             ? '받음${b.paidAt == null ? '' : ' · ${_day(b.paidAt!)}'}'
             : b.partlyPaid
                 ? '${wonText(b.unpaid)} 남음 · ${wonText(b.paidAmount)} 받음'
-                : '아직 받지 못함${b.dueOn == null ? '' : b.overdue ? ' · 기한 ${_day(b.dueOn!)} 지남' : ' · 기한 ${_day(b.dueOn!)}'}',
-        style: BillyText.bodyStrong.copyWith(color: b.paid ? BillyColors.success : b.overdue ? BillyColors.error : BillyColors.textPrimary),
+                : !ledger.tracked(b.month)
+                    ? (b.dueOn == null ? '' : '기한 ${_day(b.dueOn!)}')
+                    : '아직 받지 못함${b.dueOn == null ? '' : b.overdue ? ' · 기한 ${_day(b.dueOn!)} 지남' : ' · 기한 ${_day(b.dueOn!)}'}',
+        style: BillyText.bodyStrong.copyWith(color: b.paid ? BillyColors.success : b.overdue && ledger.tracked(b.month) ? BillyColors.error : BillyColors.textPrimary),
       ),
       if ((b.memo ?? '').isNotEmpty) Text(b.memo!, style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
       if (b.slips.isNotEmpty) ...[
@@ -141,6 +135,8 @@ class _UnitScreenState extends State<UnitScreen> {
             ]),
           ),
       ],
+    ]);
+    final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (recent.any((u) => u.electricity > 0 || u.water > 0)) const SectionTitle('쓴 양'),
       UsageBars(title: '전기', unit: 'kWh', month: b.month, data: [for (final u in recent) (month: u.month, value: u.electricity)]),
       const SizedBox(height: BillySpace.xl),
@@ -160,7 +156,7 @@ class _UnitScreenState extends State<UnitScreen> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(monthLabel(s.month), style: BillyText.body),
-            subtitle: s.paid ? null : Text(s.partlyPaid ? '${wonText(s.unpaid)} 남음' : '아직 받지 못함', style: BillyText.caption.copyWith(color: BillyColors.warning)),
+            subtitle: s.paid || !ledger.tracked(s.month) ? null : Text(s.partlyPaid ? '${wonText(s.unpaid)} 남음' : '아직 받지 못함', style: BillyText.caption.copyWith(color: BillyColors.warning)),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               MoneyText(s.due, size: 16),
               const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
@@ -169,6 +165,7 @@ class _UnitScreenState extends State<UnitScreen> {
           ),
       ],
     ]);
+    return SplitPage(lead: lead, body: body, label: b.paidAmount > 0 ? '입금 기록 고치기' : '입금 기록하기', onPressed: _pay);
   }
 
   static String _day(String d) {

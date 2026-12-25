@@ -106,45 +106,33 @@ class _ReviewViewState extends State<ReviewView> {
     final pv = _preview;
     final last = pv == null || _last.isEmpty ? null : _last.values.fold(0.0, (s, v) => s + v.due);
     final odd = pv == null ? 0 : pv.units.where((u) => BillChange.of(u, _last[u.unitNumber])?.big ?? false).length;
-    return Column(
-      children: [
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.xl, BillySpace.gutter, BillySpace.xl),
-              children: [
-                ContentWidth(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_loading && pv == null)
-                        const LoadingView()
-                      else if (_error != null)
-                        ErrorBanner(message: '계산하지 못했습니다: ${errorText(_error!)}', onRetry: _load)
-                      else if (pv != null) ...[
-                        if (pv.units.isNotEmpty)
-                          BigTotal(
-                            amount: pv.due,
-                            caption: [
-                              if (last != null) '지난달보다 ${moreOrLess(pv.due - last)}',
-                              if (last != null) odd > 0 ? '$odd곳이 지난달과 많이 다릅니다. 확정하기 전에 봐 주세요' : '지난달과 많이 다른 곳은 없습니다',
-                              if (widget.legacyTotal != null) '예전 앱에 저장한 합계 ${wonText(widget.legacyTotal!)}',
-                              if (pv.issuedCount > 0) '이미 확정한 달입니다',
-                            ],
-                          ),
-                        IssueList(pv.issues),
-                        for (final u in pv.units) UnitBillCard(bill: u, last: _last[u.unitNumber]),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    if (_error != null || (_loading && pv == null) || pv == null) {
+      return SplitPage(
+        onRefresh: _load,
+        lead: _error != null ? ErrorBanner(message: '계산하지 못했습니다: ${errorText(_error!)}', onRetry: _load) : const LoadingView(),
+        body: const SizedBox.shrink(),
+      );
+    }
+    return SplitPage(
+      onRefresh: _load,
+      label: pv.issuedCount > 0 ? '다시 확정하기' : '확정하기',
+      onPressed: _canIssue ? _issue : null,
+      lead: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (pv.units.isNotEmpty)
+          BigTotal(
+            amount: pv.due,
+            caption: [
+              if (last != null) '지난달보다 ${moreOrLess(pv.due - last)}',
+              if (last != null) odd > 0 ? '$odd곳이 지난달과 많이 다릅니다. 확정하기 전에 봐 주세요' : '지난달과 많이 다른 곳은 없습니다',
+              if (widget.legacyTotal != null) '예전 앱에 저장한 합계 ${wonText(widget.legacyTotal!)}',
+              if (pv.issuedCount > 0) '이미 확정한 달입니다',
+            ],
           ),
-        ),
-        BottomAction(label: pv != null && pv.issuedCount > 0 ? '다시 확정하기' : '확정하기', onPressed: _canIssue ? _issue : null),
-      ],
+        IssueList(pv.issues),
+      ]),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final u in pv.units) UnitBillCard(bill: u, last: _last[u.unitNumber]),
+      ]),
     );
   }
 }

@@ -82,4 +82,21 @@ void main() {
     expect(d.alreadySaved, false);
     expect(d.toCheck.single.remarks, ['지금 저장된 값은 108입니다']);
   });
+
+  test('같은 표를 두 번 올려도 확인할 곳은 한 번만, 빌리에 없는 계량기는 세지 않는다', () {
+    ReadRequest sheet(int id, String why, String note) => ReadRequest(
+          id: id,
+          status: 'done',
+          photos: const ['p'],
+          readings: [read(2, 'electricity', 110)],
+          warnings: ['약국 전기: $why'],
+          leftovers: [Leftover('지하 5,080.19', note)],
+        );
+    final d = draft([sheet(1, '흐릿함', '빌리에 없는 계량기 (지난달 5014)'), sheet(2, '덧쓴 글씨', '빌리에 없는 계량기')], last: [bill(2, electricity: 100)]);
+    expect(d.notes, isEmpty);
+    expect(d.toCheck.single.remarks, ['덧쓴 글씨']);
+    expect(d.ignored, ['지하 5,080.19']);
+    expect(draft([ReadRequest(id: 1, status: 'done', readings: [read(2, 'electricity', 110)], leftovers: const [Leftover('2층 7', '약국일 수도 있음')])]).notes,
+        ['넣을 곳을 찾지 못한 값: 2층 7 (약국일 수도 있음)']);
+  });
 }

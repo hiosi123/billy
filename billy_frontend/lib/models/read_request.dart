@@ -1,3 +1,5 @@
+import '../utils/format.dart';
+
 /// 사진 읽기 요청 하나. 어떤 사진을 올려도 답은 같은 모양이다(서버 read-answer.ts 의 ReadAnswer).
 class ReadRequest {
   final int id;
@@ -5,7 +7,7 @@ class ReadRequest {
   final List<String> photos;
   final Map<String, InvoiceRead> invoices; // 'water' | 'electricity' — 읽은 것만
   final List<MeterRead> readings;
-  final List<String> leftovers;
+  final List<Leftover> leftovers;
   final List<String> problems;
   final List<String> warnings;
   final List<String> unchecked; // 사진에 근거가 안 보여 검산하지 못한 것(틀렸다는 뜻은 아니다)
@@ -47,7 +49,7 @@ class ReadRequest {
       readings: [for (final r in _list(answer['readings'])) MeterRead.fromJson(_map(r))],
       leftovers: [
         for (final l in _list(answer['leftovers']).map(_map))
-          [l['label'], l['value'], if (l['note'] != null) '(${l['note']})'].where((v) => v != null && '$v'.isNotEmpty).join(' '),
+          Leftover([l['label'], if (l['value'] is num) num2((l['value'] as num).toDouble())].where((v) => v != null && '$v'.isNotEmpty).join(' '), l['note']?.toString()),
       ],
       problems: _strings(checks['problems']),
       unchecked: _strings(checks['skipped']),
@@ -56,6 +58,16 @@ class ReadRequest {
       createdAt: DateTime.tryParse('${j['createdAt']}')?.toLocal(),
     );
   }
+}
+
+/// 넣을 칸을 찾지 못한 줄.
+class Leftover {
+  final String text;
+  final String? note;
+  const Leftover(this.text, this.note);
+
+  /// 관리비를 따로 매기지 않는 계량기(지하 공용 등) — 읽는 쪽이 이렇게 적는다. 확인할 일이 아니다.
+  bool get foreign => note?.startsWith('빌리에 없는') ?? false;
 }
 
 class InvoiceRead {

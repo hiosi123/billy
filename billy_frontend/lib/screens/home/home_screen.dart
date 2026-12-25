@@ -372,7 +372,14 @@ class _HomeScreenState extends State<HomeScreen> {
         IconButton(tooltip: '설정', onPressed: () => context.go('/b/$bid/settings'), icon: const Icon(Icons.settings_outlined)),
       ]),
       body: Column(children: [
-        MonthStepper(month: _month, onChanged: _uploading > 0 ? (_) {} : _goMonth),
+        Align(
+          // 넓은 창에서는 왼쪽 요약과 나란히(화살표 단추의 안쪽 여백만큼 밖으로)
+          alignment: isWide(context) ? Alignment.centerLeft : Alignment.center,
+          child: Padding(
+            padding: EdgeInsets.only(left: isWide(context) ? sidePadding(context) - BillySpace.sm : 0),
+            child: MonthStepper(month: _month, onChanged: _uploading > 0 ? (_) {} : _goMonth),
+          ),
+        ),
         Expanded(
           child: _loading
               ? const LoadingView()
@@ -406,9 +413,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final papers = _papers;
     final left = [for (final p in papers) if (!p.done) p];
     final fresh = papers.every((p) => !p.started);
-    final owed = (_ledger?.statements ?? const <UnitBill>[])
-        .where((s) => s.month.compareTo(_month) < 0)
-        .fold(0.0, (a, s) => a + s.unpaid);
+    final owed = (_ledger?.owing ?? const <UnitBill>[]).where((s) => s.month.compareTo(_month) < 0).fold(0.0, (a, s) => a + s.unpaid);
     final title = failed != null
         ? '사진을 다시 올려 주세요'
         : fresh
@@ -416,47 +421,36 @@ class _HomeScreenState extends State<HomeScreen> {
             : left.length == 1
                 ? '${left.first.name}만 남았습니다'
                 : '${left.length}가지 남았습니다';
-    return Column(children: [
-      Expanded(
-        child: RefreshIndicator(
-          onRefresh: _load,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.xl, BillySpace.gutter, BillySpace.xl),
-            children: [
-              ContentWidth(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text(keepAll(title), style: BillyText.display),
-                  const SizedBox(height: BillySpace.sm),
-                  Text(
-                      keepAll(failed ?? (_canRead ? '들어오는 대로 하나씩 올려도 되고, 모아서 한꺼번에 올려도 됩니다.' : '검침과 고지서 금액을 넣으면 관리비가 계산됩니다.')),
-                      style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
-                  const SizedBox(height: BillySpace.xl),
-                  for (final p in papers) _PaperRow(p, onTap: () => _manual(p.step)),
-                  if (owed > 0) ...[
-                    const SizedBox(height: BillySpace.xxl),
-                    BillyCard(
-                      onTap: _openLedger,
-                      child: Row(children: [
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text('지난 달까지 못 받은 돈', style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-                            Text(wonText(owed), style: BillyText.money(19)),
-                          ]),
-                        ),
-                        const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
-                      ]),
-                    ),
-                  ],
+    return SplitPage(
+      onRefresh: _load,
+      label: _canRead ? '사진 올리기' : '직접 입력하기',
+      onPressed: _canRead ? _upload : () async => _manual(left.firstOrNull?.step),
+      lead: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(keepAll(title), style: BillyText.display),
+        const SizedBox(height: BillySpace.sm),
+        Text(keepAll(failed ?? (_canRead ? '들어오는 대로 하나씩 올려도 되고, 모아서 한꺼번에 올려도 됩니다.' : '검침과 고지서 금액을 넣으면 관리비가 계산됩니다.')),
+            style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
+        if (!isWide(context)) const SizedBox(height: BillySpace.xl),
+      ]),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final p in papers) _PaperRow(p, onTap: () => _manual(p.step)),
+        if (owed > 0) ...[
+          const SizedBox(height: BillySpace.xxl),
+          BillyCard(
+            onTap: _openLedger,
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('지난 달까지 못 받은 돈', style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+                  Text(wonText(owed), style: BillyText.money(19)),
                 ]),
               ),
-            ],
+              const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
+            ]),
           ),
-        ),
-      ),
-      _canRead
-          ? BottomAction(label: '사진 올리기', onPressed: _upload)
-          : BottomAction(label: '직접 입력하기', onPressed: () async => _manual(left.firstOrNull?.step)),
-    ]);
+        ],
+      ]),
+    );
   }
 
   Widget _processingView() {

@@ -41,6 +41,10 @@ class BillySpace {
   /// 폰 좌우 여백 / 넓은 화면 최대 폭.
   static const gutter = 20.0;
   static const maxContent = 560.0;
+
+  /// 창이 이보다 넓으면 두 칸으로 나눈다(왼쪽 요약과 단추, 오른쪽 목록). [wideContent] 는 그 둘을 합친 폭.
+  static const wideFrom = 960.0;
+  static const wideContent = 1120.0;
 }
 
 class BillyRadius {

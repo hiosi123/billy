@@ -33,6 +33,7 @@ class DraftValue {
     ctl.text = _initial;
   }
 
+  bool get meter => unit != '원' && last != null;
   double? get value => double.tryParse(ctl.text.replaceAll(',', '').trim());
   bool get blank => ctl.text.trim().isEmpty;
   bool get missing => value == null || value! < 0;
@@ -81,6 +82,9 @@ class ReadDraft {
   final List<String> notes;
   final String? waterPhoto;
   final List<String> electricityPhotos;
+
+  /// 빌리에 없는 계량기의 줄 — 저장할 곳이 없으니 알리기만 한다.
+  List<String> get ignored => {for (final r in requests) for (final l in r.leftovers) if (l.foreign) l.text}.toList();
 
   /// 검산하지 못한 것 — 고칠 칸이 없으니 알리기만 한다.
   List<String> get unchecked => {for (final r in requests) ...r.unchecked}.toList();
@@ -157,6 +161,10 @@ class ReadDraft {
         // 이미 저장했거나, 계량기가 없거나(지난달 값 없음), 고정 사용량이면 물을 것이 없다
         if (hit == null && (s != null || !sheets.contains(type) || (before ?? 0) <= 0 || fixed > 0)) return null;
         final label = '${meterName(room)} ${type == 'water' ? '수도' : '전기'}';
+        // 같은 표를 두 번 올렸으면 앞 요청의 말은 이 칸의 옛말이다 — 따로 보이지 않게 거둔다
+        for (final r in requests) {
+          notesFor(r, label);
+        }
         return DraftValue(
           label: label,
           unit: type == 'water' ? 'm³' : 'kWh',
@@ -183,7 +191,7 @@ class ReadDraft {
       {
         for (final r in requests) ...[
           for (final m in [...r.problems, ...r.warnings]) if (!used.contains(m)) m,
-          for (final l in r.leftovers) '넣을 곳을 찾지 못한 값: $l',
+          for (final l in r.leftovers) if (!l.foreign) '넣을 곳을 찾지 못한 값: ${l.text}${l.note == null ? '' : ' (${l.note})'}',
         ],
       }.toList(),
       waterPhoto,
