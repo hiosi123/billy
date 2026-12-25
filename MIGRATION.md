@@ -90,7 +90,7 @@ cd ~/Desktop/app/elemental && git rm migrate-secrets-billy.tar.gz.enc && git com
 
 | 서비스 | 변수 |
 |---|---|
-| `billy-backend` | `DATABASE_URL`(끝이 **`/billy`** — 공유 Postgres 안의 billy DB) · `DB_SYNCHRONIZE`(**false 고정**) · `JWT_SECRET` · `JWT_EXPIRES_IN` · `CORS_ORIGIN` · `PORT` · AI 사진 인식 `OPENAI_API_KEY`·`OPENAI_MODEL`·`OPENAI_BILL_MODEL`(있으면 우선) 또는 `ANTHROPIC_API_KEY`·`ANTHROPIC_MODEL`·`ANTHROPIC_BILL_MODEL` · 사진 저장 `AWS_S3_REGION`·`AWS_S3_BUCKET`·`AWS_ACCESS_KEY`·`AWS_SECRET_KEY` |
+| `billy-backend` | `DATABASE_URL`(끝이 **`/billy`** — 공유 Postgres 안의 billy DB) · `DB_SYNCHRONIZE`(**false 고정**) · `JWT_SECRET` · `JWT_EXPIRES_IN` · `CORS_ORIGIN` · `PORT` · 사진 읽기 작업 `READ_RUNNER_TOKEN`·`READ_ROUTINE_FIRE_URL`·`READ_ROUTINE_FIRE_TOKEN` · 사진 저장 `AWS_S3_REGION`·`AWS_S3_BUCKET`·`AWS_ACCESS_KEY`·`AWS_SECRET_KEY` |
 | `billy-frontend` | `API_BASE_URL` — Dockerfile 기본값 `https://billy-backend.up.railway.app/api/v1` |
 
 배포는 `main` push = 자동 재배포다(이 파일을 올린 push 도 재배포를 일으킨다). 프론트 Docker 빌드는 Flutter **3.44.0** 고정.

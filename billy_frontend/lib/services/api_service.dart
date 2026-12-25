@@ -70,19 +70,17 @@ class ApiService {
         _ => '요청을 처리하지 못했습니다',
       };
 
-  /// 응답이 안 오면 무한정 기다리지 않는다(사진 인식은 길어서 따로 넉넉히).
+  /// 응답이 안 오면 무한정 기다리지 않는다.
   static const _timeout = Duration(seconds: 30);
-  static const _ocrTimeout = Duration(seconds: 120);
-  Duration _t(String path) => path.startsWith('/bills/read-') ? _ocrTimeout : _timeout;
 
-  Future<dynamic> _get(String path) async => _parse(await http.get(_uri(path), headers: _h).timeout(_t(path)));
+  Future<dynamic> _get(String path) async => _parse(await http.get(_uri(path), headers: _h).timeout(_timeout));
   Future<dynamic> _post(String path, [Object? body]) async =>
-      _parse(await http.post(_uri(path), headers: _h, body: body == null ? null : jsonEncode(body)).timeout(_t(path)));
+      _parse(await http.post(_uri(path), headers: _h, body: body == null ? null : jsonEncode(body)).timeout(_timeout));
   Future<dynamic> _put(String path, [Object? body]) async =>
-      _parse(await http.put(_uri(path), headers: _h, body: body == null ? null : jsonEncode(body)).timeout(_t(path)));
+      _parse(await http.put(_uri(path), headers: _h, body: body == null ? null : jsonEncode(body)).timeout(_timeout));
   Future<dynamic> _patch(String path, [Object? body]) async =>
-      _parse(await http.patch(_uri(path), headers: _h, body: body == null ? null : jsonEncode(body)).timeout(_t(path)));
-  Future<dynamic> _delete(String path) async => _parse(await http.delete(_uri(path), headers: _h).timeout(_t(path)));
+      _parse(await http.patch(_uri(path), headers: _h, body: body == null ? null : jsonEncode(body)).timeout(_timeout));
+  Future<dynamic> _delete(String path) async => _parse(await http.delete(_uri(path), headers: _h).timeout(_timeout));
 
   // ── Auth ──────────────────────────────────────────────────────────────
   Future<Map<String, dynamic>> login(String username, String password) async {
@@ -140,57 +138,6 @@ class ApiService {
 
   /// 검침값 입력 → 사용량 계산 후 이번달 청구 생성/갱신.
   Future<void> insertMeasure(Map<String, dynamic> usage) async => await _post('/bills/measurements', usage);
-
-  /// 계량기 사진(base64) → AI OCR 지침값. 인식 실패 시 null.
-  Future<num?> readMeter({
-    required String image,
-    required String type,
-    double? lastValue,
-    String mediaType = 'image/jpeg',
-  }) async {
-    final res = await _post('/bills/read-meter', {
-      'image': image,
-      'type': type,
-      if (lastValue != null) 'lastValue': lastValue,
-      'mediaType': mediaType,
-    }) as Map;
-    return res['value'] as num?;
-  }
-
-  /// 공공요금 고지서 사진(base64) → AI OCR 합계 항목들. type: 'water'|'electricity'.
-  Future<Map<String, dynamic>> readBill({
-    required String image,
-    required String type,
-    String mediaType = 'image/jpeg',
-  }) async {
-    return Map<String, dynamic>.from(
-        await _post('/bills/read-bill', {'image': image, 'type': type, 'mediaType': mediaType}));
-  }
-
-  /// 고지서 사진(base64) → 수도/전기 자동 판별 + 항목 추출. 응답에 'type'(water|electricity|null) 포함.
-  Future<Map<String, dynamic>> readBillAuto({
-    required String image,
-    String mediaType = 'image/jpeg',
-  }) async {
-    return Map<String, dynamic>.from(
-        await _post('/bills/read-bill-auto', {'image': image, 'mediaType': mediaType}));
-  }
-
-  /// 전기 고지서 여러 장(청구서+내역서) → 전기요금계 + 당월 사용량 한번에 추출.
-  /// buildingId/chargeMonth 를 주면 같은 건물의 직전 정답 예시(RAG)를 함께 보내 정확도를 높인다.
-  Future<Map<String, dynamic>> readBillElec({
-    required List<String> images,
-    String mediaType = 'image/jpeg',
-    int? buildingId,
-    String? chargeMonth,
-  }) async {
-    return Map<String, dynamic>.from(await _post('/bills/read-bill-elec', {
-      'images': images,
-      'mediaType': mediaType,
-      if (buildingId != null) 'buildingId': buildingId,
-      if (chargeMonth != null) 'chargeMonth': chargeMonth,
-    }));
-  }
 
   // ── 사진 읽기 요청(고지서·검침표·계량기 아무거나) ─────────────────────────
   Future<({bool enabled, List<ReadRequest> requests})> getReadRequests(int buildingId, String month) async {

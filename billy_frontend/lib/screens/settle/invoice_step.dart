@@ -8,13 +8,12 @@ import '../../providers/app_provider.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
-import '../../utils/image_pick.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import 'settle_screen.dart' show SettleDraft;
 
 /// 고지서 금액 직접 입력. 요금표가 요구하는 칸만 나온다(항목을 바꾸면 칸도 바뀐다).
-/// 고지서 사진을 올리면 AI 가 금액을 읽어 채우고, 사진은 그달에 보관된다.
+/// 사진으로 읽는 것은 첫 화면의 사진 올리기에서 한다. 여기서는 그달에 보관된 사진을 보여 주기만 한다.
 class InvoiceStep extends StatefulWidget {
   final String month;
   final VoidCallback onNext;
@@ -218,72 +217,8 @@ class _InvoiceStepState extends State<InvoiceStep> {
     widget.onNext();
   }
 
-  // ── 고지서 사진 → AI 인식(기존 API) ──
-  int _fill(Map r, Map<String, String> mapping) {
-    var n = 0;
-    for (final e in mapping.entries) {
-      final v = r[e.key];
-      final f = _fields.where((x) => x.key == e.value).firstOrNull;
-      if (f != null && v is num) {
-        f.ctl.text = f.unit == '원' ? money(v) : num2(v);
-        n++;
-      }
-    }
-    return n;
-  }
-
-  static const _waterMap = {'waterTotalUsage': 'W_USAGE', 'waterSupplyCost': 'W_SUPPLY', 'waterSewerCost': 'W_SEWER', 'waterTotalCost': 'W_TOTAL'};
-  static const _elecMap = {'electricityTotalCost': 'E_COST', 'electricityTotalUsage': 'E_USAGE'};
-
-  Future<void> _readWater() async {
-    ({String data, String media})? got;
-    try {
-      got = await pickImageBase64(context, maxWidth: 2400);
-    } catch (_) {
-      if (mounted) showSnack(context, '사진을 가져오지 못했습니다. 카메라·사진 권한을 확인해 주세요', error: true);
-      return;
-    }
-    final picked = got;
-    if (picked == null || !mounted) return;
-    final api = context.read<AppProvider>().api;
-    try {
-      final r = await api.readBill(image: picked.data, type: 'water', mediaType: picked.media);
-      if (!mounted) return;
-      final n = _fill(r, _waterMap);
-      setState(() => _waterPhoto = BillPhoto(base64: picked.data, media: picked.media));
-      showSnack(context, n > 0 ? '수도 고지서에서 $n개 항목을 읽었습니다 (사진과 비교해 확인)' : '수도 고지서에서 값을 읽지 못했습니다', error: n == 0);
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e), error: true);
-    }
-  }
-
-  Future<void> _readElec() async {
-    final List<({String data, String media})> images;
-    try {
-      images = await pickImagesBase64(maxWidth: 2400);
-    } catch (_) {
-      if (mounted) showSnack(context, '사진을 가져오지 못했습니다. 카메라·사진 권한을 확인해 주세요', error: true);
-      return;
-    }
-    if (images.isEmpty || !mounted) return;
-    final p = context.read<AppProvider>();
-    try {
-      final r = await p.api.readBillElec(images: images.map((e) => e.data).toList(), mediaType: images.first.media, buildingId: p.buildingId, chargeMonth: widget.month);
-      if (!mounted) return;
-      final n = _fill(r, _elecMap);
-      setState(() => _elecPhotos
-        ..clear()
-        ..addAll(images.map((e) => BillPhoto(base64: e.data, media: e.media))));
-      showSnack(context, n > 0 ? '전기 고지서 ${images.length}장에서 $n개 항목을 읽었습니다 (사진과 비교해 확인)' : '전기 고지서에서 값을 읽지 못했습니다', error: n == 0);
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e), error: true);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final hasElec = _fields.any((f) => f.key.startsWith('E_'));
-    final hasWater = _fields.any((f) => f.key.startsWith('W_'));
     return Column(
       children: [
         Expanded(
@@ -301,14 +236,6 @@ class _InvoiceStepState extends State<InvoiceStep> {
                     else ...[
                       if (_fields.isEmpty && _direct.isEmpty) const EmptyView(icon: Icons.description_outlined, message: '이 요금표는 매달 넣을 고지서 금액이 없습니다'),
                       for (final f in _fields) Padding(padding: const EdgeInsets.only(top: BillySpace.md), child: _input(f)),
-                      if (hasElec || hasWater)
-                        Padding(
-                          padding: const EdgeInsets.only(top: BillySpace.lg),
-                          child: Wrap(spacing: BillySpace.sm, runSpacing: BillySpace.sm, children: [
-                            if (hasElec) AsyncButton(label: '전기 고지서 읽기', icon: Icons.photo_camera_outlined, outlined: true, onPressed: _readElec),
-                            if (hasWater) AsyncButton(label: '수도 고지서 읽기', icon: Icons.photo_camera_outlined, outlined: true, onPressed: _readWater),
-                          ]),
-                        ),
                       if (_waterPhoto != null || _elecPhotos.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: BillySpace.md),
