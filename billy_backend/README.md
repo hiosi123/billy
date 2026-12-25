@@ -51,6 +51,7 @@ src/
 |---|---|---|
 | 화면 | POST `/buildings/:id/months/:month/read-requests` `{photos, hint?}` | 읽기 부탁. 계량기 칸에서 찍었으면 `hint: {meterId, type}` |
 | 화면 | GET `/buildings/:id/months/:month/read-requests` | `{enabled, requests}` — 그달 요청, 새것부터(상태 · 답 · 검산). 루틴 키가 없으면 `enabled: false` |
+| 화면 | DELETE `/buildings/:id/months/:month/read-requests/:requestId` | 저장하지 않을 요청을 사진과 함께 지움. 정산에 쓰인 사진은 남긴다. 버킷 키에 `s3:DeleteObject` 권한이 없으면 사진은 남는다 |
 | 루틴 | POST `/runner/read-requests/claim` | 하나 집기(10분 빌림, 3번까지). 사진 · 고지서 칸 · 계량기와 지난 지침 · 지난 고지서 견본 |
 | 루틴 | POST `/runner/read-requests/:id/check` · `/result` · `/fail` | 검산만 · 답 올리기 · 못 읽음 |
 

@@ -28,3 +28,19 @@ describe('사진 주소', () => {
     expect(await make({ AWS_S3_BUCKET: 'billy-test' }).toView(url)).toBe(url);
   });
 });
+
+describe('사진 지우기', () => {
+  it('우리 버킷 사진만 지우고, 실패한 것은 세지 않는다', async () => {
+    const sent: string[] = [];
+    const s = make(env);
+    (s as any).s3 = {
+      send: async (cmd: { input: { Key: string } }) => {
+        if (cmd.input.Key === 'bill/no.jpg') throw new Error('AccessDenied');
+        sent.push(cmd.input.Key);
+      },
+    };
+    const host = `https://${(s as any).host}`;
+    expect(await s.removeAll([`${host}/bill/a.jpg`, `${host}/bill/no.jpg`, 'https://evil.com/bill/b.jpg'])).toBe(1);
+    expect(sent).toEqual(['bill/a.jpg']);
+  });
+});

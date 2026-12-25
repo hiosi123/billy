@@ -86,6 +86,31 @@ export class ReadRequestsService {
     return { enabled: !!this.config.get<string>('READ_RUNNER_TOKEN')?.trim(), requests: await Promise.all(rows.map((r) => this.toView(r))) };
   }
 
+  /**
+   * 저장하지 않기로 한 요청을 사진과 함께 지운다. 이미 정산에 붙었거나 다른 요청도 쓰는 사진은 남긴다.
+   * 사진을 못 지워도 요청은 지운 것이다 — 화면에 다시 나오지 않는 것이 먼저다.
+   */
+  async remove(buildingId: number, month: string, id: number) {
+    this.assertReady();
+    this.assertMonth(month);
+    const res = await this.dataSource.query(
+      'DELETE FROM read_requests WHERE request_id = $1 AND building_id = $2 AND charge_month = $3 RETURNING photos',
+      [id, buildingId, month],
+    );
+    const row: Pick<Row, 'photos'> | undefined = res[0][0];
+    if (!row) throw new NotFoundException('읽기 요청을 찾을 수 없습니다');
+    const used = await this.dataSource.query(
+      `SELECT p FROM unnest($1::text[]) p
+       WHERE EXISTS (SELECT 1 FROM read_requests WHERE photos ? p)
+          OR EXISTS (SELECT 1 FROM bills WHERE water_meter_photo = p OR electricity_meter_photo = p)
+          OR EXISTS (SELECT 1 FROM calc_inputs WHERE water_photo = p OR strpos(elec_photos, p) > 0)`,
+      [row.photos],
+    );
+    const keep = new Set(used.map((u: { p: string }) => u.p));
+    const photosDeleted = await this.photoUrls.removeAll(row.photos.filter((p) => !keep.has(p)));
+    return { deleted: true, photosDeleted };
+  }
+
   private async toView(r: Row) {
     return {
       requestId: r.request_id,

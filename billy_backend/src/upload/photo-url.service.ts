@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /** 사진 보기 주소가 살아 있는 시간. 정산 화면을 오래 열어 두고 저장하는 경우를 넉넉히 본다. */
@@ -53,6 +53,22 @@ export class PhotoUrlService {
       this.logger.error(`사진 주소 서명 실패: ${(e as Error).message}`);
       return value;
     }
+  }
+
+  /** 우리 버킷의 사진을 지운다. 지운 장수를 돌려준다(권한이 없거나 실패하면 남기고 기록만). */
+  async removeAll(values: string[]): Promise<number> {
+    let n = 0;
+    for (const value of values) {
+      const key = this.keyOf(value);
+      if (key === null || !this.s3) continue;
+      try {
+        await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+        n++;
+      } catch (e) {
+        this.logger.warn(`사진을 지우지 못했습니다(${key}): ${(e as Error).message}`);
+      }
+    }
+    return n;
   }
 
   toViewAll(values: string[]): Promise<string[]> {
