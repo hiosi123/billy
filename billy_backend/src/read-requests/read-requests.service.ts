@@ -4,32 +4,43 @@ import { DataSource } from 'typeorm';
 import { LEGACY_COLUMNS } from '../billing/months.service';
 import { MigrationService } from '../database/migration.service';
 import { PhotoUrlService } from '../upload/photo-url.service';
-import { checkReading, ReadNumbers } from './read-checks';
-import { READ_SPECS, ReadField, ReadKind, SIGNED_KEYS } from './read-fields';
+import { AnswerChecks, checkAnswer, MeterInfo, parseAnswer, ReadAnswer } from './read-answer';
+import { READ_SPECS, Utility } from './read-fields';
+import { RoutineTriggerService } from './routine-trigger.service';
 
 const LEASE_MINUTES = 10;
 const MAX_ATTEMPTS = 3;
-const MAX_NUMBER = 1e12;
+/** 계량기마다 함께 보내는 지난 지침의 달 수 — 검침표의 줄과 달 칸을 숫자로 맞추는 데 쓴다. */
+const HISTORY_MONTHS = 4;
+/** 깨운 작업이 이만큼 지나도 집지 않으면 다시 깨운다. */
+const REFIRE_MINUTES = 5;
+const MAX_FIRES = 3;
+
+export interface ReadHint {
+  meterId: number;
+  type: Utility;
+}
 
 interface Row {
   request_id: number;
   building_id: number;
   charge_month: string;
-  kind: ReadKind;
+  hint: ReadHint | null;
   photos: string[];
   status: string;
   lease_token: string | null;
   leased_until: Date | null;
-  result: { values: ReadNumbers; evidence: ReadNumbers } | null;
-  checks: { ok: boolean; problems: string[]; skipped: string[] } | null;
+  result: ReadAnswer | null;
+  checks: AnswerChecks | null;
   error: string | null;
   created_at: Date;
   finished_at: Date | null;
 }
 
 /**
- * 고지서 읽기 요청 줄. 서버는 AI 를 부르지 않는다 — 루틴이 집어(claim) 읽고 답(result)을 올린다.
- * 답은 calc_inputs 에 저장하지 않는다. 사람이 화면에서 확인하고 저장한 값과 나란히 남아, 얼마나 맞았는지 셀 수 있다.
+ * 사진 읽기 요청 줄. 서버는 AI 를 부르지 않는다 — 루틴이 집어(claim) 읽고 답(result)을 올린다.
+ * 고지서·손글씨 검침표·계량기 중 무엇이든 받고, 답은 늘 같은 모양(ReadAnswer)이다.
+ * 답은 정산 표(calc_inputs·bills)에 저장하지 않는다. 사람이 화면에서 확인하고 저장한 값과 나란히 남아, 얼마나 맞았는지 셀 수 있다.
  */
 @Injectable()
 export class ReadRequestsService {
@@ -37,42 +48,37 @@ export class ReadRequestsService {
     private readonly dataSource: DataSource,
     private readonly migrations: MigrationService,
     private readonly photoUrls: PhotoUrlService,
+    private readonly trigger: RoutineTriggerService,
   ) {}
 
   // ── 화면 ────────────────────────────────────────────────
 
-  /** 새 요청. 같은 달·같은 고지서의 끝나지 않은 요청은 취소한다(사진을 다시 올린 경우). */
-  async create(buildingId: number, month: string, kind: ReadKind, photos: string[], userId: number) {
+  async create(buildingId: number, month: string, photos: string[], hint: ReadHint | undefined, userId: number) {
     this.assertReady();
     this.assertMonth(month);
     for (const p of photos) {
-      if (!this.photoUrls.keyOf(p)?.startsWith('bill/')) throw new BadRequestException('업로드한 고지서 사진 주소가 아닙니다');
+      if (!/^(bill|meter)\//.test(this.photoUrls.keyOf(p) ?? '')) throw new BadRequestException('업로드한 사진 주소가 아닙니다');
     }
-    const stored = photos.map((p) => this.photoUrls.toStored(p));
-    const row = await this.dataSource.transaction(async (em) => {
-      // 같은 건물에서 동시에 만들면 하나씩 — '끝나지 않은 요청은 하나' 유니크 인덱스에 부딪히지 않게
-      await em.query('SELECT 1 FROM buildings WHERE building_id = $1 FOR UPDATE', [buildingId]);
-      await em.query(
-        `UPDATE read_requests SET status = 'cancelled', finished_at = now()
-         WHERE building_id = $1 AND charge_month = $2 AND kind = $3 AND status IN ('queued', 'reading')`,
-        [buildingId, month, kind],
-      );
-      const rows = await em.query(
-        `INSERT INTO read_requests (building_id, charge_month, kind, photos, requested_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-        [buildingId, month, kind, JSON.stringify(stored), userId],
-      );
-      return rows[0] as Row;
-    });
-    return this.toView(row);
+    if (hint) {
+      const found = await this.dataSource.query('SELECT 1 FROM rooms WHERE room_id = $1 AND building_id = $2', [hint.meterId, buildingId]);
+      if (!found.length) throw new BadRequestException('이 건물의 계량기가 아닙니다');
+    }
+    const rows: Row[] = await this.dataSource.query(
+      `INSERT INTO read_requests (building_id, charge_month, photos, hint, requested_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [buildingId, month, JSON.stringify(photos.map((p) => this.photoUrls.toStored(p))), hint ? JSON.stringify({ meterId: hint.meterId, type: hint.type }) : null, userId],
+    );
+    await this.wakeRoutine();
+    return this.toView(rows[0]);
   }
 
-  /** 그달의 고지서 종류별 마지막 요청. */
-  async latest(buildingId: number, month: string) {
+  /** 그달의 읽기 요청, 새것부터. */
+  async list(buildingId: number, month: string) {
     this.assertReady();
     this.assertMonth(month);
     await this.failExhausted();
+    await this.wakeRoutine();
     const rows: Row[] = await this.dataSource.query(
-      `SELECT DISTINCT ON (kind) * FROM read_requests WHERE building_id = $1 AND charge_month = $2 ORDER BY kind, request_id DESC`,
+      `SELECT * FROM read_requests WHERE building_id = $1 AND charge_month = $2 ORDER BY request_id DESC LIMIT 50`,
       [buildingId, month],
     );
     return Promise.all(rows.map((r) => this.toView(r)));
@@ -82,15 +88,33 @@ export class ReadRequestsService {
     return {
       requestId: r.request_id,
       month: r.charge_month,
-      kind: r.kind,
+      hint: r.hint,
       status: r.status,
       photos: await this.photoUrls.toViewAll(r.photos),
-      values: r.result?.values ?? null,
+      answer: r.result,
       checks: r.checks,
       error: r.error,
       createdAt: r.created_at,
       finishedAt: r.finished_at,
     };
+  }
+
+  /**
+   * 기다리는 요청이 있으면 작업을 깨운다. 한 번 깨어난 작업은 줄이 빌 때까지 집으므로,
+   * 지금 읽는 작업이 있거나 방금 깨웠으면 또 깨우지 않는다(실행 횟수 한도가 있다).
+   */
+  private async wakeRoutine() {
+    if (!this.trigger.enabled) return;
+    const res = await this.dataSource.query(
+      `UPDATE read_requests SET fired_at = now(), fire_count = fire_count + 1
+       WHERE request_id = (
+         SELECT request_id FROM read_requests WHERE status = 'queued' AND fire_count < $2 ORDER BY request_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+         AND NOT EXISTS (SELECT 1 FROM read_requests WHERE status = 'reading' AND leased_until > now())
+         AND NOT EXISTS (SELECT 1 FROM read_requests WHERE status = 'queued' AND fired_at > now() - make_interval(mins => $1))
+       RETURNING request_id`,
+      [REFIRE_MINUTES, MAX_FIRES],
+    );
+    if (res[0].length) await this.trigger.fire();
   }
 
   // ── 루틴 ────────────────────────────────────────────────
@@ -118,27 +142,29 @@ export class ReadRequestsService {
         leaseToken: token,
         leasedUntil: row.leased_until,
         month: row.charge_month,
-        kind: row.kind,
         photos: await this.photoUrls.toViewAll(row.photos),
-        fields: READ_SPECS[row.kind],
-        example: await this.example(row),
+        hint: row.hint,
+        invoiceFields: READ_SPECS,
+        meters: await this.meters(row),
+        examples: { water: await this.example(row, 'water'), electricity: await this.example(row, 'electricity') },
       },
     };
   }
 
   /** 올리기 전 검산(쓰기 없음) — 안 맞으면 루틴이 그 칸을 다시 본다. */
-  async check(id: number, leaseToken: string, values: Record<string, unknown>, evidence: Record<string, unknown> = {}) {
+  async check(id: number, leaseToken: string, answer: Record<string, unknown>) {
     const row = await this.leased(id, leaseToken);
-    const n = this.numbers(row.kind, values, evidence);
-    return checkReading(row.kind, n.values, n.evidence);
+    const meters = await this.meters(row);
+    return checkAnswer(parseAnswer(answer, meters), meters);
   }
 
   /** 답 올리기. 검산이 안 맞아도 받는다 — 사람이 볼 때 어디가 의심되는지 함께 보인다. */
-  async submit(id: number, leaseToken: string, values: Record<string, unknown>, evidence: Record<string, unknown> = {}) {
+  async submit(id: number, leaseToken: string, answer: Record<string, unknown>) {
     const row = await this.leased(id, leaseToken);
-    const n = this.numbers(row.kind, values, evidence);
-    const checks = checkReading(row.kind, n.values, n.evidence);
-    await this.finish(id, leaseToken, 'done', { result: n, checks });
+    const meters = await this.meters(row);
+    const result = parseAnswer(answer, meters);
+    const checks = checkAnswer(result, meters);
+    await this.finish(id, leaseToken, 'done', { result, checks });
     return { status: 'done', checks };
   }
 
@@ -176,37 +202,44 @@ export class ReadRequestsService {
     );
   }
 
+  /** 이 건물 계량기와 지난 지침. 요청한 달의 저장값은 보내지 않는다 — 사진 대신 그 값을 베끼지 않게. */
+  private async meters(row: Row): Promise<MeterInfo[]> {
+    const rows = await this.dataSource.query(
+      `SELECT r.room_id, r.room_number, r.room_name, r.measure_machine, h.charge_month, h.water_measure, h.electricity_measure
+       FROM rooms r
+       LEFT JOIN LATERAL (
+         SELECT charge_month, water_measure, electricity_measure FROM bills
+         WHERE room_id = r.room_id AND charge_month < $2 ORDER BY charge_month DESC LIMIT $3) h ON true
+       WHERE r.building_id = $1 ORDER BY r.room_number, r.room_id, h.charge_month`,
+      [row.building_id, row.charge_month, HISTORY_MONTHS],
+    );
+    const num = (v: unknown) => (v === null ? null : Number(v));
+    const byId = new Map<number, MeterInfo>();
+    for (const r of rows) {
+      const m = byId.get(r.room_id) ?? { meterId: r.room_id, name: r.measure_machine || r.room_name, unitNumber: r.room_number, history: [] };
+      if (r.charge_month) m.history.push({ month: r.charge_month, water: num(r.water_measure), electricity: num(r.electricity_measure) });
+      byId.set(r.room_id, m);
+    }
+    return [...byId.values()];
+  }
+
   /**
-   * 같은 건물의 지난 정답 견본. 검산을 통과했고 사람이 저장한 값과도 같은 것만 쓴다 —
+   * 같은 건물의 지난 고지서 정답 견본. 검산을 통과했고 사람이 저장한 값과도 같은 것만 쓴다 —
    * 손으로 잘못 옮겨 적은 달을 견본으로 주면 틀린 자리를 가르치게 된다.
    */
-  private async example(row: Row) {
-    const keys = READ_SPECS[row.kind].values.map((f) => f.key);
-    const same = keys.map((k) => `(r.result->'values'->>'${k}')::numeric = c.${LEGACY_COLUMNS[k]}`).join(' AND ');
+  private async example(row: Row, kind: Utility) {
+    const inv = `r.result->'invoices'->'${kind}'`;
+    const same = READ_SPECS[kind].values.map((f) => `(${inv}->'values'->>'${f.key}')::numeric = c.${LEGACY_COLUMNS[f.key]}`).join(' AND ');
     const rows: Row[] = await this.dataSource.query(
       `SELECT r.* FROM read_requests r
        JOIN calc_inputs c ON c.building_id = r.building_id AND c.charge_month = r.charge_month
-       WHERE r.building_id = $1 AND r.kind = $2 AND r.charge_month <> $3 AND r.status = 'done' AND (r.checks->>'ok')::boolean AND ${same}
+       WHERE r.building_id = $1 AND r.charge_month <> $2 AND r.status = 'done'
+         AND (r.checks->'invoices'->'${kind}'->>'ok')::boolean AND ${same}
        ORDER BY r.charge_month DESC, r.request_id DESC LIMIT 1`,
-      [row.building_id, row.kind, row.charge_month],
+      [row.building_id, row.charge_month],
     );
     if (!rows.length) return null;
-    return { month: rows[0].charge_month, photos: await this.photoUrls.toViewAll(rows[0].photos), ...rows[0].result! };
-  }
-
-  private numbers(kind: ReadKind, values: Record<string, unknown>, evidence: Record<string, unknown>) {
-    const pick = (fields: ReadField[], from: Record<string, unknown>): ReadNumbers =>
-      Object.fromEntries(
-        fields.map((f) => {
-          const raw = from?.[f.key];
-          if (raw === undefined || raw === null) return [f.key, null];
-          if (typeof raw !== 'number' || !Number.isFinite(raw) || Math.abs(raw) >= MAX_NUMBER || (raw < 0 && !SIGNED_KEYS.has(f.key))) {
-            throw new BadRequestException(`${f.key} 는 숫자나 null 이어야 합니다`);
-          }
-          return [f.key, raw];
-        }),
-      );
-    return { values: pick(READ_SPECS[kind].values, values), evidence: pick(READ_SPECS[kind].evidence, evidence) };
+    return { month: rows[0].charge_month, photos: await this.photoUrls.toViewAll(rows[0].photos), ...rows[0].result!.invoices[kind]! };
   }
 
   private assertMonth(month: string) {
@@ -214,7 +247,7 @@ export class ReadRequestsService {
   }
 
   private assertReady() {
-    if (!this.migrations.getStatus().applied.includes('006_read_requests')) {
+    if (!this.migrations.getStatus().applied.includes('007_read_any_photo')) {
       throw new ServiceUnavailableException('새 기능용 데이터베이스가 아직 준비되지 않았습니다. 잠시 뒤 다시 시도해주세요.');
     }
   }

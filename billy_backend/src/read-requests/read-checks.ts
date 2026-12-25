@@ -1,8 +1,8 @@
-import { READ_SPECS, ReadKind } from './read-fields';
+import { READ_SPECS, Utility } from './read-fields';
 
 export type ReadNumbers = Record<string, number | null>;
 
-export interface ReadChecks {
+export interface InvoiceChecks {
   /** 못 읽은 칸도, 안 맞는 합도, 건너뛴 검산도 없다. */
   ok: boolean;
   problems: string[];
@@ -13,7 +13,7 @@ export interface ReadChecks {
 const fmt = (n: number) => n.toLocaleString('ko-KR');
 
 /** 고지서에 적힌 다른 숫자로 답을 검산한다. 합은 고지서에서 원 단위까지 맞으므로 조금만 달라도 잘못 읽은 것이다. */
-export function checkReading(kind: ReadKind, values: ReadNumbers, evidence: ReadNumbers): ReadChecks {
+export function checkInvoice(kind: Utility, values: ReadNumbers, evidence: ReadNumbers): InvoiceChecks {
   const problems: string[] = [];
   const skipped: string[] = [];
   for (const f of READ_SPECS[kind].values) {

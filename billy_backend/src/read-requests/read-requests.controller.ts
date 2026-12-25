@@ -2,11 +2,11 @@ import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, UseGuards }
 import { BuildingAccessGuard } from '../access/building-access.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthUser, CurrentUser } from '../common/current-user.decorator';
-import { CreateReadRequestDto, FailReadingDto, SubmitReadingDto } from './dto/read-request.dto';
+import { CreateReadRequestDto, FailReadingDto, SubmitAnswerDto } from './dto/read-request.dto';
 import { ReadRequestsService } from './read-requests.service';
 import { RunnerTokenGuard } from './runner-token.guard';
 
-/** 화면 — 고지서 읽기를 부탁하고 답을 기다린다. */
+/** 화면 — 사진 읽기를 부탁하고 답을 기다린다. */
 @UseGuards(JwtAuthGuard, BuildingAccessGuard)
 @Controller('buildings/:buildingId/months/:month/read-requests')
 export class ReadRequestsController {
@@ -19,12 +19,12 @@ export class ReadRequestsController {
     @Body() dto: CreateReadRequestDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.service.create(buildingId, month, dto.kind, dto.photos, user.id);
+    return this.service.create(buildingId, month, dto.photos, dto.hint, user.id);
   }
 
   @Get()
-  latest(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string) {
-    return this.service.latest(buildingId, month);
+  list(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string) {
+    return this.service.list(buildingId, month);
   }
 }
 
@@ -42,14 +42,14 @@ export class RunnerReadRequestsController {
 
   @Post(':id/check')
   @HttpCode(200)
-  check(@Param('id', ParseIntPipe) id: number, @Body() dto: SubmitReadingDto) {
-    return this.service.check(id, dto.leaseToken, dto.values, dto.evidence);
+  check(@Param('id', ParseIntPipe) id: number, @Body() dto: SubmitAnswerDto) {
+    return this.service.check(id, dto.leaseToken, dto.answer);
   }
 
   @Post(':id/result')
   @HttpCode(200)
-  result(@Param('id', ParseIntPipe) id: number, @Body() dto: SubmitReadingDto) {
-    return this.service.submit(id, dto.leaseToken, dto.values, dto.evidence);
+  result(@Param('id', ParseIntPipe) id: number, @Body() dto: SubmitAnswerDto) {
+    return this.service.submit(id, dto.leaseToken, dto.answer);
   }
 
   @Post(':id/fail')
