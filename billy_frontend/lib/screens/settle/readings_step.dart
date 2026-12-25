@@ -10,7 +10,6 @@ import '../../models/bill_photo.dart';
 import '../../models/read_draft.dart' show meterName;
 import '../../models/room.dart';
 import '../../utils/format.dart';
-import '../../utils/image_pick.dart';
 import '../../utils/meter_check.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
@@ -393,34 +392,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
     }
   }
 
-  /// 계량기 사진 촬영/선택 → AI OCR → 지침 필드 자동 입력 + 사진 보존(화면 확인용).
-  Future<void> _pickAndRead(String type, int roomId, TextEditingController ctl, double? lastValue) async {
-    ({String data, String media})? got;
-    try {
-      got = await pickImageBase64(context, maxWidth: 1600);
-    } catch (e) {
-      // 카메라 권한을 거절하면 예전엔 아무 말 없이 끝났다
-      if (mounted) showSnack(context, '사진을 가져오지 못했습니다. 카메라·사진 권한을 확인해 주세요', error: true);
-      return;
-    }
-    final picked = got;
-    if (picked == null || !mounted) return;
-    setState(() => _photos['$roomId-$type'] = BillPhoto(base64: picked.data, media: picked.media)); // 사진 남겨 비교
-    final api = context.read<AppProvider>().api;
-    try {
-      final value = await api.readMeter(image: picked.data, type: type, lastValue: lastValue, mediaType: picked.media);
-      if (!mounted) return;
-      if (value != null) {
-        ctl.text = num2(value);
-        showSnack(context, '인식 완료: ${num2(value)} (사진과 비교해 확인하세요)');
-      } else {
-        showSnack(context, '계량기 숫자를 인식하지 못했습니다. 사진을 보고 직접 입력해주세요', error: true);
-      }
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e), error: true);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.watch<AppProvider>();
@@ -468,7 +439,6 @@ class _ReadingsStepState extends State<ReadingsStep> {
                             elecCtl: _ctl(_elec, r.roomId),
                             waterPhoto: _photos['${r.roomId}-water'],
                             elecPhoto: _photos['${r.roomId}-electricity'],
-                            onPickPhoto: _pickAndRead,
                           ),
                       ],
                   ],
@@ -504,7 +474,6 @@ class _MeterFields extends StatelessWidget {
   final TextEditingController elecCtl;
   final BillPhoto? waterPhoto;
   final BillPhoto? elecPhoto;
-  final Future<void> Function(String type, int roomId, TextEditingController ctl, double? lastValue) onPickPhoto;
 
   const _MeterFields({
     required this.room,
@@ -514,7 +483,6 @@ class _MeterFields extends StatelessWidget {
     required this.elecCtl,
     required this.waterPhoto,
     required this.elecPhoto,
-    required this.onPickPhoto,
   });
 
   @override
@@ -531,7 +499,6 @@ class _MeterFields extends StatelessWidget {
             last: last?.electricityMeasure,
             lastUsage: last?.electricityUsage,
             photo: elecPhoto,
-            onPhoto: () => onPickPhoto('electricity', room.roomId, elecCtl, last?.electricityMeasure),
           ),
           const SizedBox(height: BillySpace.md),
           _ReadingField(
@@ -541,7 +508,6 @@ class _MeterFields extends StatelessWidget {
             last: last?.waterMeasure,
             lastUsage: last?.waterUsage,
             photo: waterPhoto,
-            onPhoto: () => onPickPhoto('water', room.roomId, waterCtl, last?.waterMeasure),
           ),
         ]),
       );
@@ -556,7 +522,6 @@ class _ReadingField extends StatelessWidget {
   final double? last; // 지난달 지침
   final double? lastUsage;
   final BillPhoto? photo;
-  final Future<void> Function() onPhoto;
   const _ReadingField({
     required this.label,
     required this.controller,
@@ -565,7 +530,6 @@ class _ReadingField extends StatelessWidget {
     this.last,
     this.lastUsage,
     this.photo,
-    required this.onPhoto,
   });
 
   /// 사용량이 지난달의 이 배수를 넘으면 한 번 더 보게 한다(서버의 사진 점검과 같은 기준).
@@ -605,7 +569,6 @@ class _ReadingField extends StatelessWidget {
               decoration: InputDecoration(
                 labelText: label,
                 helperText: hints.isEmpty ? null : hints.join(' · '),
-                suffixIcon: _CameraButton(label: label, onTap: onPhoto),
               ),
             ),
             if (warning != null) Text(keepAll(warning), style: BillyText.caption.copyWith(color: BillyColors.warning)),
@@ -614,38 +577,6 @@ class _ReadingField extends StatelessWidget {
           ]);
         },
       );
-}
-
-/// 이 계량기만 사진으로 읽기(읽는 동안 돌아가는 표시).
-class _CameraButton extends StatefulWidget {
-  final String label;
-  final Future<void> Function() onTap;
-  const _CameraButton({required this.label, required this.onTap});
-
-  @override
-  State<_CameraButton> createState() => _CameraButtonState();
-}
-
-class _CameraButtonState extends State<_CameraButton> {
-  bool _busy = false;
-
-  Future<void> _run() async {
-    setState(() => _busy = true);
-    try {
-      await widget.onTap();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => _busy
-      ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2)))
-      : IconButton(
-          tooltip: '${widget.label} 계량기 사진으로 읽기',
-          onPressed: _run,
-          icon: const Icon(Icons.photo_camera_outlined, color: BillyColors.textSecondary),
-        );
 }
 
 /// 'A → B' 한 줄. 화살표는 아이콘으로(내장 글꼴에 → 글자가 없다).
