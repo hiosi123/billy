@@ -13,7 +13,7 @@
 ## 남은 일
 - [ ] 화면 수정이 끝난 코드로 새 빌드 올리기. 스토어 버전 번호를 빌드(1.1.0 이상)와 맞춘다. Xcode 26 이상이 필요하다 ([애플 안내](https://developer.apple.com/news/upcoming-requirements/?id=04282026a)).
 - [ ] 사진을 처음 올릴 때 Anthropic의 AI로 보낸다고 알리고 동의받는 창 넣기. 심사 지침 [5.1.2(i)](https://developer.apple.com/app-store/review/guidelines/)가 외부 AI에 개인정보를 보내기 전에 명확히 알리고 허락받도록 한다.
-- [ ] 새 화면으로 스크린샷 다시 찍기 (예전 것은 11월 화면)
+- [x] 새 화면 스크린샷 5장, 1290 × 2796 (프로젝트 파일 `billy-store/앱스토어`)
 - [ ] 설명은 [../play_store/store_listing.md](../play_store/store_listing.md)의 글을 쓴다. 예전 초안의 AI 사진 문구는 쓰지 않는다.
 - [ ] 심사용 매니저 계정과 시험용 건물. 비밀번호는 콘솔에만 적는다.
 - [ ] 개인정보 답변. 아래 표를 쓴다.
