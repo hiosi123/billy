@@ -247,9 +247,16 @@ class UnitBill {
 
 /// 장부 — 모든 달의 명세서(항목 줄은 없다)와 호실별 사용량. 새 달부터.
 class LedgerV2 {
+  /// 받은 돈을 적기 시작한 달(적은 적 없으면 null). 그 앞 달들은 안 받은 것이 아니라 안 적은 것이라 '못 받음'이라 하지 않는다.
+  late final String? trackedFrom = [for (final s in statements) if (s.paidAmount > 0) s.month].fold(null, (a, m) => a == null || m.compareTo(a) < 0 ? m : a);
+  bool tracked(String month) => trackedFrom != null && month.compareTo(trackedFrom!) >= 0;
+
+  /// 아직 받지 못한 명세서.
+  late final List<UnitBill> owing = [for (final s in statements) if (!s.paid && tracked(s.month)) s];
+
   final List<UnitBill> statements;
   final List<({String month, int unitNumber, double electricity, double water})> usage; // 옛 달부터
-  const LedgerV2({required this.statements, required this.usage});
+  LedgerV2({required this.statements, required this.usage});
   factory LedgerV2.fromJson(Map<String, dynamic> j) => LedgerV2(
         statements: [for (final e in _list(j['statements'])) UnitBill.fromStatement(_map(e))],
         usage: [

@@ -24,66 +24,112 @@ class _ReadResultViewState extends State<ReadResultView> {
     final d = widget.draft;
     final photos = [for (final r in d.requests) ...r.photos];
     final check = d.toCheck.length + d.notes.length;
-    return Column(children: [
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.xl, BillySpace.gutter, BillySpace.xl),
-          children: [
-            ContentWidth(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(keepAll(check == 0 ? '다 읽었습니다' : '$check곳만 확인해 주세요'), style: BillyText.display),
-                const SizedBox(height: BillySpace.xs),
-                Text(keepAll('사진 ${photos.length}장에서 숫자 ${d.values.where((v) => v.read != null).length}개를 읽었습니다.'),
-                    style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
-                const SizedBox(height: BillySpace.lg),
-                _PhotoStrip(photos),
-                const SizedBox(height: BillySpace.md),
-                for (final n in d.notes)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: BillySpace.sm),
-                    child: Text(keepAll(n), style: BillyText.body.copyWith(color: BillyColors.warning)),
-                  ),
-                for (final v in d.toCheck) _ValueRow(v, highlight: true),
-                if (check > 0) const SizedBox(height: BillySpace.lg),
-                for (final (name, all) in d.groups)
-                  if (all.where((v) => !d.toCheck.contains(v)).toList() case final ok when ok.isNotEmpty) ...[
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.check_circle_rounded, color: BillyColors.success),
-                      horizontalTitleGap: BillySpace.md,
-                      minLeadingWidth: 0,
-                      title: Text('$name ${ok.length}개'),
-                      trailing: Icon(_open.contains(name) ? Icons.expand_less_rounded : Icons.expand_more_rounded),
-                      onTap: () => setState(() => _open.contains(name) ? _open.remove(name) : _open.add(name)),
-                    ),
-                    if (_open.contains(name)) for (final v in ok) _ValueRow(v, short: true),
-                  ],
-                if (d.unchecked.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: BillySpace.md),
-                    child: Text(keepAll('사진에 내역이 안 보여 맞는지 계산해 보지 못했습니다: ${d.unchecked.join(', ')}'),
-                        style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-                  ),
-                const SizedBox(height: BillySpace.sm),
-                Wrap(spacing: BillySpace.sm, children: [
-                  TextButton(onPressed: widget.onAddPhotos, child: const Text('사진 더 올리기')),
-                  TextButton(
-                      onPressed: widget.onDrop, style: TextButton.styleFrom(foregroundColor: BillyColors.textSecondary), child: const Text('지우기')),
-                ]),
-              ]),
+    final wide = isWide(context);
+    // 한 장뿐이면 옆에 이미 크게 떠 있다
+    final show = wide && photos.length == 1 ? null : _show;
+    return SplitPage(
+      // 넓은 창에서는 사진을 크게 띄워 두고 숫자와 나란히 견준다
+      leadWidth: 520,
+      label: '확인하고 저장',
+      onPressed: widget.onSave,
+      lead: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(keepAll(check == 0 ? '다 읽었습니다' : '$check곳만 확인해 주세요'), style: BillyText.display),
+        const SizedBox(height: BillySpace.xs),
+        Text(keepAll('사진 ${photos.length}장에서 숫자 ${d.values.where((v) => v.read != null).length}개를 읽었습니다.'),
+            style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
+        const SizedBox(height: BillySpace.lg),
+        if (wide && photos.isNotEmpty) ...[
+          _BigPhoto(photos[_photo.clamp(0, photos.length - 1)], onOpen: () => showPhotos(context, photos, at: _photo)),
+          const SizedBox(height: BillySpace.sm),
+        ],
+        if (!wide || photos.length > 1) _PhotoStrip(photos, onTap: wide ? (i) => setState(() => _photo = i) : null),
+        const SizedBox(height: BillySpace.md),
+      ]),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final n in d.notes)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: BillySpace.sm),
+            child: Text(keepAll(n), style: BillyText.body.copyWith(color: BillyColors.warning)),
+          ),
+        for (final v in d.toCheck) _ValueRow(v, highlight: true, onPhoto: show),
+        if (check > 0) const SizedBox(height: BillySpace.lg),
+        for (final (name, all) in d.groups)
+          if (all.where((v) => !d.toCheck.contains(v)).toList() case final ok when ok.isNotEmpty) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.check_circle_rounded, color: BillyColors.success),
+              horizontalTitleGap: BillySpace.md,
+              minLeadingWidth: 0,
+              title: Text('$name ${ok.length}개'),
+              trailing: Icon(_open.contains(name) ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+              onTap: () => setState(() => _open.contains(name) ? _open.remove(name) : _open.add(name)),
             ),
+            if (_open.contains(name)) for (final v in ok) _ValueRow(v, short: true, onPhoto: show),
           ],
-        ),
-      ),
-      BottomAction(label: '확인하고 저장', onPressed: widget.onSave),
-    ]);
+        for (final t in [
+          if (d.ignored.isNotEmpty) '빌리에 없는 계량기라 저장하지 않습니다: ${d.ignored.join(', ')}',
+          if (d.unchecked.isNotEmpty) '사진에 내역이 안 보여 맞는지 계산해 보지 못했습니다: ${d.unchecked.join(', ')}',
+        ])
+          Padding(
+            padding: const EdgeInsets.only(top: BillySpace.md),
+            child: Text(keepAll(t), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+          ),
+        const SizedBox(height: BillySpace.sm),
+        Wrap(spacing: BillySpace.sm, children: [
+          TextButton(onPressed: widget.onAddPhotos, child: const Text('사진 더 올리기')),
+          TextButton(onPressed: widget.onDrop, style: TextButton.styleFrom(foregroundColor: BillyColors.textSecondary), child: const Text('지우기')),
+        ]),
+      ]),
+    );
   }
+
+  int _photo = 0; // 넓은 창에서 크게 띄운 사진
+
+  /// 값 옆 '사진' — 넓은 창이면 옆의 큰 사진을 바꾸고, 폰이면 크게 연다.
+  void _show(String url) {
+    final at = [for (final r in widget.draft.requests) ...r.photos].indexOf(url);
+    isWide(context) && at >= 0 ? setState(() => _photo = at) : showPhotos(context, [url]);
+  }
+}
+
+/// 넓은 창의 큰 사진 — 끌고 굴려 작은 글씨를 키워 본다.
+class _BigPhoto extends StatelessWidget {
+  final String url;
+  final VoidCallback onOpen;
+  const _BigPhoto(this.url, {required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(BillyRadius.md),
+        child: Container(
+          height: (MediaQuery.sizeOf(context).height * 0.5).clamp(240.0, 640.0),
+          color: BillyColors.surfaceAlt,
+          child: Stack(fit: StackFit.expand, children: [
+            InteractiveViewer(
+              key: ValueKey(url),
+              maxScale: 6,
+              child: Image.network(url,
+                  fit: BoxFit.contain, errorBuilder: (_, _, _) => Center(child: Text('사진을 열지 못했습니다', style: BillyText.body))),
+            ),
+            Align(
+              alignment: Alignment.topRight,
+              child: IconButton.filled(
+                tooltip: '크게 보기',
+                onPressed: onOpen,
+                style: IconButton.styleFrom(backgroundColor: BillyColors.surface, foregroundColor: BillyColors.textPrimary),
+                icon: const Icon(Icons.open_in_full_rounded, size: 20),
+              ),
+            ),
+          ]),
+        ),
+      );
 }
 
 /// 올린 사진 — 숫자와 견줘 보게 결과 위에 늘 있다. 누르면 크게.
 class _PhotoStrip extends StatelessWidget {
   final List<String> photos;
-  const _PhotoStrip(this.photos);
+  final void Function(int)? onTap; // 없으면 크게 연다
+  const _PhotoStrip(this.photos, {this.onTap});
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -105,7 +151,7 @@ class _PhotoStrip extends StatelessWidget {
                 height: 88,
                 fit: BoxFit.cover,
                 onImageError: (_, _) {}, // 못 열면 회색 칸으로 둔다
-                child: InkWell(onTap: () => showPhotos(context, photos, at: i)),
+                child: InkWell(onTap: () => onTap == null ? showPhotos(context, photos, at: i) : onTap!(i)),
               ),
             ),
           ),
@@ -118,7 +164,8 @@ class _ValueRow extends StatelessWidget {
   final DraftValue value;
   final bool highlight;
   final bool short; // 묶음 제목 아래라 '전기'·'수도'를 되풀이하지 않는다
-  const _ValueRow(this.value, {this.highlight = false, this.short = false});
+  final void Function(String url)? onPhoto;
+  const _ValueRow(this.value, {this.highlight = false, this.short = false, required this.onPhoto});
 
   @override
   Widget build(BuildContext context) => Container(
@@ -140,7 +187,8 @@ class _ValueRow extends StatelessWidget {
                   ]),
                 ),
                 const SizedBox(width: BillySpace.md),
-                SizedBox(width: 156, child: field),
+                // 큰 글씨에서도 45,469.7 이 잘리지 않게 글씨와 함께 넓힌다
+                SizedBox(width: MediaQuery.textScalerOf(context).scale(value.meter ? 132 : 168), child: field),
               ]),
               if (remarks.isNotEmpty)
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -150,7 +198,7 @@ class _ValueRow extends StatelessWidget {
                       child: Text(keepAll(remarks.join('\n')), style: BillyText.caption.copyWith(color: BillyColors.warning)),
                     ),
                   ),
-                  if (value.photoUrl != null) TextButton(onPressed: () => showPhotos(context, [value.photoUrl!]), child: const Text('사진')),
+                  if (value.photoUrl != null && onPhoto != null) TextButton(onPressed: () => onPhoto!(value.photoUrl!), child: const Text('사진')),
                 ]),
             ]);
           },
@@ -162,7 +210,7 @@ class _ValueRow extends StatelessWidget {
             style: BillyText.money(17),
             decoration: InputDecoration(
               isDense: true,
-              suffixText: value.unit,
+              suffixText: value.meter ? null : value.unit, // 지침은 이름에 전기·수도가 있다
               filled: highlight,
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               enabledBorder: highlight ? null : InputBorder.none,

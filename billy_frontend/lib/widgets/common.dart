@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
-import 'ui.dart' show keepAll;
+import 'ui.dart' show keepAll, sidePadding;
 
 void showSnack(BuildContext context, String msg, {bool error = false, ({String label, VoidCallback run})? action}) {
   final text = keepAll(msg);
@@ -11,6 +11,7 @@ void showSnack(BuildContext context, String msg, {bool error = false, ({String l
     _showTopNotice(context, text, error: error, duration: duration);
     return;
   }
+  final side = sidePadding(context, BillySpace.maxContent);
   final messenger = ScaffoldMessenger.of(context);
   // 줄 서지 않게 — 저장을 연달아 하면 4초씩 이어지며 아래 단추를 가렸다
   messenger.hideCurrentSnackBar();
@@ -24,7 +25,8 @@ void showSnack(BuildContext context, String msg, {bool error = false, ({String l
       persist: false,
       action: action == null ? null : SnackBarAction(label: action.label, textColor: BillyColors.onDark, onPressed: action.run),
       // 화면 아래 고정 단추(모두 저장·다음·확정하기)를 가리지 않게 그 위에 띄운다
-      margin: const EdgeInsets.fromLTRB(BillySpace.gutter, 0, BillySpace.gutter, 84),
+      // 넓은 창에서는 끝에서 끝까지 늘어나지 않게
+      margin: EdgeInsets.fromLTRB(side, 0, side, 84),
     ),
   );
 }

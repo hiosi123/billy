@@ -8,7 +8,6 @@ import 'services/api_service.dart';
 import 'providers/app_provider.dart';
 import 'app/router.dart';
 import 'app/text_size.dart';
-import 'screens/buildings/buildings_screen.dart';
 
 final scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
@@ -21,7 +20,6 @@ void main() async {
   // 토큰 만료/무효(401) → 세션 정리 후 로그인 화면으로 (어정쩡한 빈 화면 방지).
   ApiService.onUnauthorized = () async {
     await AuthService.clear();
-    BuildingsScreen.autoOpened = false;
     authState.value = false;
     router.go('/login');
     scaffoldMessengerKey.currentState

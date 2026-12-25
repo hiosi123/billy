@@ -20,7 +20,7 @@ import '../widgets/ui.dart' show confirmAction;
 import 'shell.dart';
 
 /// 주소 체계 — 새로고침·뒤로가기·링크가 그대로 동작한다.
-///   /login · / (건물 목록) · /b/:bid?m=YYYYMM (첫 화면)
+///   /login · / (마지막에 본 건물로, ?list 면 건물 목록) · /b/:bid?m=YYYYMM (첫 화면)
 ///   그 위에 쌓이는 화면: settle/:month?step=electricity|water|invoice · unit/:no?m= · ledger · settings(/units|/plan|/statement|/building|/account)
 final authState = ValueNotifier<bool>(AuthService.isLoggedIn);
 
@@ -29,7 +29,6 @@ Future<void> signOut(BuildContext context) async {
   await AuthService.clear();
   if (!context.mounted) return;
   context.read<AppProvider>().clear();
-  BuildingsScreen.autoOpened = false; // 다시 로그인하면 건물이 하나일 때 바로 들어가게
   authState.value = false;
   context.go('/login');
 }
@@ -49,7 +48,7 @@ final router = GoRouter(
   },
   routes: [
     GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
-    GoRoute(path: '/', builder: (_, __) => const BuildingsScreen()),
+    GoRoute(path: '/', builder: (_, s) => BuildingsScreen(list: s.uri.queryParameters.containsKey('list'))),
     // 예전 주소
     GoRoute(path: '/b/:bid/home', redirect: (_, s) => '/b/${s.pathParameters['bid']}${s.uri.hasQuery ? '?${s.uri.query}' : ''}'),
     GoRoute(path: '/b/:bid/units', redirect: (_, s) => '/b/${s.pathParameters['bid']}/settings/units'),

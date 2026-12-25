@@ -273,6 +273,65 @@ class BottomAction extends StatelessWidget {
       );
 }
 
+bool isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= BillySpace.wideFrom;
+
+/// 가운데 [content] 폭에 맞춘 좌우 여백 — 넓은 창에서 위 줄과 내용의 왼쪽 끝이 나란하게.
+double sidePadding(BuildContext context, [double content = BillySpace.wideContent]) {
+  final w = MediaQuery.sizeOf(context).width;
+  return w - BillySpace.gutter * 2 > content ? (w - content) / 2 : BillySpace.gutter;
+}
+
+/// 요약([lead])과 목록([body]), 할 일 하나. 폰에서는 위아래로 쌓고 단추를 화면 아래에 두고,
+/// 넓은 창에서는 요약과 단추를 왼쪽에 세워 목록을 보는 동안에도 보이게 한다.
+class SplitPage extends StatelessWidget {
+  final Widget lead;
+  final Widget body;
+  final double leadWidth;
+  final String? label;
+  final Future<void> Function()? onPressed;
+  final Future<void> Function()? onRefresh;
+  const SplitPage({super.key, required this.lead, required this.body, this.leadWidth = 360, this.label, this.onPressed, this.onRefresh});
+
+  Widget _refresh(Widget child) => onRefresh == null ? child : RefreshIndicator(onRefresh: onRefresh!, child: child);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isWide(context)) {
+      return Column(children: [
+        Expanded(
+          child: _refresh(ListView(
+            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.lg, BillySpace.gutter, BillySpace.xl),
+            children: [
+              ContentWidth(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [lead, body])),
+            ],
+          )),
+        ),
+        if (label != null) BottomAction(label: label!, onPressed: onPressed),
+      ]);
+    }
+    final side = sidePadding(context);
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        width: side + leadWidth,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(side, BillySpace.xxl, 0, BillySpace.xxxl),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            lead,
+            if (label != null) ...[
+              const SizedBox(height: BillySpace.xxl),
+              AsyncButton(label: label!, onPressed: onPressed),
+            ],
+          ]),
+        ),
+      ),
+      // 오른쪽 여백까지 목록이라 창 끝에서 굴려도 움직인다
+      Expanded(
+        child: _refresh(ListView(padding: EdgeInsets.fromLTRB(56, BillySpace.lg, side, BillySpace.xxxl), children: [body])),
+      ),
+    ]);
+  }
+}
+
 /// 이름을 그대로 입력해야 지워지는 삭제 확인(한 번 눌러 실수로 지우지 않게).
 Future<bool> confirmTypedDelete(BuildContext context, {required String title, required String name, required String detail}) async {
   final ctl = TextEditingController();
