@@ -198,6 +198,20 @@ ALTER TABLE read_requests ADD COLUMN IF NOT EXISTS fire_count INT NOT NULL DEFAU
 DROP INDEX IF EXISTS uq_read_requests_open;
 `;
 
+/**
+ * 요금표를 저장하지 않은 건물이 쓰는 기본 요금표. 예전엔 볼 때마다 '청구가 있으면 기존 방식'으로 정해,
+ * 새 건물이 첫 검침을 저장하는 순간 기존 건물의 요금표·명세서 문구로 바뀌었다. 지금 있는 건물은 지금 쓰는 것으로 굳힌다.
+ */
+const m008 = `
+ALTER TABLE buildings ADD COLUMN IF NOT EXISTS default_preset VARCHAR(32);
+UPDATE buildings b SET default_preset = CASE
+  WHEN EXISTS (SELECT 1 FROM building_fees f WHERE f.building_id = b.building_id)
+    OR EXISTS (SELECT 1 FROM bills x WHERE x.building_id = b.building_id) THEN 'legacy-v1'
+  ELSE 'basic-v1' END
+WHERE default_preset IS NULL;
+ALTER TABLE buildings ALTER COLUMN default_preset SET DEFAULT 'basic-v1';
+`;
+
 export const MIGRATIONS: SqlMigration[] = [
   { name: '001_additive', sql: m001 },
   { name: '002_calc_inputs', sql: m002 },
@@ -206,4 +220,5 @@ export const MIGRATIONS: SqlMigration[] = [
   { name: '005_account', sql: m005 },
   { name: '006_read_requests', sql: m006 },
   { name: '007_read_any_photo', sql: m007 },
+  { name: '008_default_preset', sql: m008 },
 ];

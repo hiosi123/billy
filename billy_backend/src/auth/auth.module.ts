@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { AccountController } from './account.controller';
+import { LoginLimiter } from './login-limiter';
 import { JwtStrategy } from './jwt.strategy';
 import { User } from '../users/user.entity';
 
@@ -23,7 +24,7 @@ import { User } from '../users/user.entity';
     }),
   ],
   controllers: [AuthController, AccountController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, LoginLimiter],
   exports: [AuthService, JwtModule, TypeOrmModule],
 })
 export class AuthModule {}

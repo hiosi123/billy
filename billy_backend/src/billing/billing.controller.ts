@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Put, Query, Res, UseGuards, Delete } from '@nestjs/common';
 import { Response } from 'express';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, ViewerAllowed } from '../auth/jwt-auth.guard';
 import { BuildingAccessGuard } from '../access/building-access.guard';
 import { AuthUser, CurrentUser } from '../common/current-user.decorator';
 import { ChargePlanDef, METHOD_LABELS } from './engine/types';
@@ -88,6 +88,7 @@ export class BillingController {
   }
 
   /** 저장 안 한 요금표로 그달을 미리 계산(쓰기 없음) — '지난달에 적용하면'. */
+  @ViewerAllowed()
   @Post('buildings/:buildingId/plan/preview')
   previewPlan(@Param('buildingId', ParseIntPipe) buildingId: number, @Body() body: { month: string; definition: ChargePlanDef }) {
     return this.months.preview(buildingId, body?.month, { definition: sanitizePlan(body?.definition) });
@@ -119,6 +120,7 @@ export class BillingController {
     return this.months.saveInputs(buildingId, month, body?.values ?? {}, body?.photos);
   }
 
+  @ViewerAllowed()
   @Post('buildings/:buildingId/months/:month/preview')
   preview(@Param('buildingId', ParseIntPipe) buildingId: number, @Param('month') month: string, @Body() body: { inputs?: Record<string, number> }) {
     return this.months.preview(buildingId, month, { inputs: body?.inputs });

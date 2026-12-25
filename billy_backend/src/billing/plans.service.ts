@@ -35,12 +35,15 @@ export class PlansService {
     return { definition: await this.defaultPlan(buildingId), effectiveFrom: null, source: 'default' };
   }
 
-  /** 기존 건물(고정 관리비나 청구가 있음) = 기존 방식, 새 건물 = 기본 상가형. */
+  /** 건물을 만들 때 정해진 기본 요금표(buildings.default_preset) — 기존 건물 = 기존 방식, 새 건물 = 기본 상가형. */
   async defaultPlan(buildingId: number): Promise<ChargePlanDef> {
     return presetPlan(await this.defaultPresetId(buildingId), await this.legacyFees(buildingId));
   }
 
   async defaultPresetId(buildingId: number): Promise<string> {
+    // SELECT * — 008 마이그레이션 전이면 default_preset 이 없을 뿐, 아래 예전 규칙으로 정한다
+    const building = await this.dataSource.query('SELECT * FROM buildings WHERE building_id = $1', [buildingId]);
+    if (building[0]?.default_preset) return building[0].default_preset;
     const fee = await this.dataSource.query('SELECT 1 FROM building_fees WHERE building_id = $1', [buildingId]);
     if (fee.length) return 'legacy-v1';
     const bills = await this.dataSource.query('SELECT 1 FROM bills WHERE building_id = $1 LIMIT 1', [buildingId]);
