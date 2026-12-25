@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { UploadModule } from '../upload/upload.module';
 import { BillsModule } from '../bills/bills.module';
 import { BillingController } from './billing.controller';
 import { UnitsService } from './units.service';
@@ -16,7 +17,7 @@ import { BuildingSetting } from './entities/building-setting.entity';
 import { BuildingMember } from './entities/building-member.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Unit, UnitMeter, ChargePlan, MonthInput, Statement, BuildingSetting, BuildingMember]), BillsModule],
+  imports: [TypeOrmModule.forFeature([Unit, UnitMeter, ChargePlan, MonthInput, Statement, BuildingSetting, BuildingMember]), BillsModule, UploadModule],
   controllers: [BillingController],
   providers: [UnitsService, PlansService, MonthsService, SettingsService, StatementExcelService],
   exports: [UnitsService, PlansService, MonthsService],

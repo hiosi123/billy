@@ -6,6 +6,8 @@ import { INPUT_LABELS, requiredInputs } from './presets';
 import { planWarnings } from './plan-warnings';
 import { PlansService } from './plans.service';
 import { UnitsService } from './units.service';
+import { InvoiceMonth, invoiceWarnings } from './invoice-warnings';
+import { PhotoUrlService } from '../upload/photo-url.service';
 
 export interface Issue {
   level: 'error' | 'warning';
@@ -13,7 +15,7 @@ export interface Issue {
 }
 
 /** 기존 calc_inputs 칸 ↔ 입력 키(고지서 사진 인식이 채우는 칸과 이어진다). */
-const LEGACY_COLUMNS: Record<string, string> = {
+export const LEGACY_COLUMNS: Record<string, string> = {
   E_COST: 'electricity_total_cost',
   E_USAGE: 'electricity_total_usage',
   W_TOTAL: 'water_total_cost',
@@ -52,6 +54,7 @@ export class MonthsService {
     private readonly dataSource: DataSource,
     private readonly units: UnitsService,
     private readonly plans: PlansService,
+    private readonly photoUrls: PhotoUrlService,
   ) {}
 
   // ── 입력값 ──────────────────────────────────────────────
@@ -78,6 +81,15 @@ export class MonthsService {
     return { values, saved: ci.length > 0 || mi.length > 0, photos: { water: ci[0]?.water_photo ?? null, electricity: elecPhotos } };
   }
 
+  /** 화면에 내려줄 입력값 — 사진을 잠깐 열리는 보기 주소로 바꾼다. */
+  async getInputsForView(buildingId: number, month: string) {
+    const r = await this.getInputs(buildingId, month);
+    return {
+      ...r,
+      photos: { water: await this.photoUrls.toView<string | null>(r.photos.water), electricity: await this.photoUrls.toViewAll(r.photos.electricity) },
+    };
+  }
+
   /**
    * 입력값 저장. 기존 6칸은 calc_inputs(사진은 그대로 둔다), 나머지는 month_inputs 에 합친다.
    * photos 를 주면 사진 URL 도 갱신한다.
@@ -102,12 +114,12 @@ export class MonthsService {
         const updates = cols.map((c) => `${c} = EXCLUDED.${c}`);
         if (photos?.water !== undefined) {
           insertCols.push('water_photo');
-          params.push(photos.water);
+          params.push(this.photoUrls.toStored(photos.water));
           updates.push('water_photo = EXCLUDED.water_photo');
         }
         if (photos?.electricity !== undefined) {
           insertCols.push('elec_photos');
-          params.push(photos.electricity.length ? JSON.stringify(photos.electricity) : null);
+          params.push(photos.electricity.length ? JSON.stringify(photos.electricity.map((u) => this.photoUrls.toStored(u))) : null);
           updates.push('elec_photos = EXCLUDED.elec_photos');
         }
         updates.push('updated_at = now()');
@@ -125,7 +137,7 @@ export class MonthsService {
         );
       }
     });
-    return this.getInputs(buildingId, month);
+    return this.getInputsForView(buildingId, month);
   }
 
   // ── 계산 ────────────────────────────────────────────────
@@ -186,6 +198,9 @@ export class MonthsService {
     // 사용량 검산(호실 합계 vs 고지서 사용량)
     issues.push(...(await this.usageChecks(buildingId, month, plan, input)));
 
+    // 고지서 금액이 평소와 어긋나면(잘못 옮겨 적음) 경고 — 확정은 막지 않는다
+    for (const message of await this.invoiceWarnings(buildingId, month, input.inputs)) issues.push({ level: 'warning', message });
+
     let result: EngineResult | null = null;
     if (!issues.some((i) => i.level === 'error')) {
       try {
@@ -228,6 +243,19 @@ export class MonthsService {
       compare,
       issued: { count: issued[0]?.n ?? 0, issuedAt: issued[0]?.at ?? null },
     };
+  }
+
+  /** 지난 여섯 달 고지서 금액과 견준다. */
+  private async invoiceWarnings(buildingId: number, month: string, inputs: Record<string, number>): Promise<string[]> {
+    const rows = await this.dataSource.query(
+      'SELECT * FROM calc_inputs WHERE building_id = $1 AND charge_month < $2 ORDER BY charge_month DESC LIMIT 6',
+      [buildingId, month],
+    );
+    const past: InvoiceMonth[] = rows.map((r: Record<string, unknown>) => ({
+      month: String(r.charge_month),
+      values: Object.fromEntries(Object.entries(LEGACY_COLUMNS).map(([key, col]) => [key, num(r[col])])),
+    }));
+    return invoiceWarnings({ month, values: inputs }, past, prevMonth(month));
   }
 
   /** 그달 검침 현황: 계량기 행 전체 대비 bill 이 있는 행. */

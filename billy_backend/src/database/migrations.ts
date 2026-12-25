@@ -161,10 +161,35 @@ const m005 = `
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
 `;
 
+/** 고지서 읽기 요청 — 사진을 줄 세워 두면 루틴이 가져가 읽고 답을 올린다. 답은 사람이 확인해 저장하기 전까지 여기에만 있다. */
+const m006 = `
+CREATE TABLE IF NOT EXISTS read_requests (
+  request_id   SERIAL PRIMARY KEY,
+  building_id  INT NOT NULL REFERENCES buildings(building_id) ON DELETE CASCADE,
+  charge_month VARCHAR(6) NOT NULL,
+  kind         VARCHAR(16) NOT NULL,
+  photos       JSONB NOT NULL,
+  status       VARCHAR(16) NOT NULL DEFAULT 'queued',
+  attempts     INT NOT NULL DEFAULT 0,
+  lease_token  VARCHAR(64),
+  leased_until TIMESTAMPTZ,
+  result       JSONB,
+  checks       JSONB,
+  error        TEXT,
+  requested_by INT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_read_requests_month ON read_requests(building_id, charge_month, kind, request_id DESC);
+CREATE INDEX IF NOT EXISTS idx_read_requests_open ON read_requests(request_id) WHERE status IN ('queued', 'reading');
+CREATE UNIQUE INDEX IF NOT EXISTS uq_read_requests_open ON read_requests(building_id, charge_month, kind) WHERE status IN ('queued', 'reading');
+`;
+
 export const MIGRATIONS: SqlMigration[] = [
   { name: '001_additive', sql: m001 },
   { name: '002_calc_inputs', sql: m002 },
   { name: '003_meter_photos', sql: m003 },
   { name: '004_v2_core', sql: m004 },
   { name: '005_account', sql: m005 },
+  { name: '006_read_requests', sql: m006 },
 ];

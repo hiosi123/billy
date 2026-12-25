@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
+import { PhotoUrlService } from './photo-url.service';
 
 /**
  * S3 presigned URL 발급. (ddiding 방식과 동일)
- * 프론트가 uploadUrl 로 이미지 바이트를 직접 PUT 하고, imageUrl 을 저장한다.
+ * 프론트가 uploadUrl 로 이미지 바이트를 직접 PUT 하고, imageUrl 을 화면에 보이고 저장한다.
+ * imageUrl 은 잠깐 열리는 서명 주소다 — 저장할 때 서버가 서명을 뗀다(PhotoUrlService).
  * 필요 환경변수: AWS_S3_REGION, AWS_S3_BUCKET, AWS_ACCESS_KEY, AWS_SECRET_KEY
  */
 @Injectable()
@@ -16,7 +18,10 @@ export class UploadService {
   private bucket: string;
   private region: string;
 
-  constructor(private configService: ConfigService) {
+  constructor(
+    private configService: ConfigService,
+    private photoUrls: PhotoUrlService,
+  ) {
     this.region = this.configService.get<string>('AWS_S3_REGION') ?? 'ap-northeast-2';
     this.bucket = this.configService.get<string>('AWS_S3_BUCKET') ?? '';
     this.s3 = new S3Client({
@@ -43,6 +48,7 @@ export class UploadService {
       expiresIn: 300,
       unhoistableHeaders: new Set(['x-amz-checksum-crc32', 'x-amz-sdk-checksum-algorithm']),
     });
-    return { uploadUrl, imageUrl: `https://${this.bucket}.s3.${this.region}.amazonaws.com/${key}` };
+    const imageUrl = await this.photoUrls.toView(`https://${this.bucket}.s3.${this.region}.amazonaws.com/${key}`);
+    return { uploadUrl, imageUrl };
   }
 }

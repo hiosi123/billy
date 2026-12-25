@@ -16,6 +16,7 @@ import { BillsModule } from './bills/bills.module';
 import { DatabaseModule } from './database/database.module';
 import { AccessModule } from './access/access.module';
 import { BillingModule } from './billing/billing.module';
+import { ReadRequestsModule } from './read-requests/read-requests.module';
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { BillingModule } from './billing/billing.module';
     UploadModule,
     BillsModule,
     BillingModule,
+    ReadRequestsModule,
   ],
 })
 export class AppModule implements NestModule {

@@ -42,3 +42,19 @@ src/
 | POST | `/bills/excel` | 호실별 명세서 엑셀 다운로드 |
 | GET/POST | `/building-fees/...` | 건물 고정 관리비 |
 | GET/POST | `/bills/histories/...` | 확정 명세 보관 |
+
+## 고지서 읽기 요청 (서버는 AI 를 부르지 않는다)
+사진을 올려 두면 읽기 루틴이 가져가 읽고 답을 올린다. 답은 사람이 확인해 저장하기 전까지 `read_requests` 에만 있다.
+
+| 누가 | Method · Path | 설명 |
+|---|---|---|
+| 화면 | POST `/buildings/:id/months/:month/read-requests` `{kind, photos}` | 읽기 부탁(`water` · `electricity`). 끝나지 않은 앞 요청은 취소 |
+| 화면 | GET `/buildings/:id/months/:month/read-requests` | 종류별 마지막 요청 — 상태 · 읽은 값 · 검산 |
+| 루틴 | POST `/runner/read-requests/claim` | 하나 집기(10분 빌림, 3번까지). 사진 · 읽을 칸 · 지난 정답 견본 |
+| 루틴 | POST `/runner/read-requests/:id/check` · `/result` · `/fail` | 검산만 · 답 올리기 · 못 읽음 |
+
+루틴은 `Authorization: Bearer <READ_RUNNER_TOKEN>` 으로 부른다. 키가 없으면 루틴 길은 닫혀 있다(503).
+
+## 사진 주소
+DB 에는 서명 없는 원래 주소만 두고, 응답으로 나갈 때 6시간짜리 서명 주소로 바꾼다(`upload/photo-url.service.ts`).
+S3 키에 `s3:GetObject` 권한이 있어야 버킷을 비공개로 돌려도 사진이 보인다.
