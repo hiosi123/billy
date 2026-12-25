@@ -78,7 +78,8 @@ class SettleScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bid = context.watch<AppProvider>().buildingId;
-    final invoice = step == 'invoice';
+    final at = const {'water', 'invoice'}.contains(step) ? step! : 'electricity';
+    final invoice = at == 'invoice';
     Future<void> go(String path) async {
       if (!await confirmLeaveSettle(context) || !context.mounted) return;
       context.go(path);
@@ -95,11 +96,19 @@ class SettleScreen extends StatelessWidget {
           child: ContentWidth(
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<bool>(
+              child: SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [ButtonSegment(value: false, label: Text('검침')), ButtonSegment(value: true, label: Text('고지서'))],
-                selected: {invoice},
-                onSelectionChanged: (v) => go('/b/$bid/settle/$month?step=${v.first ? 'invoice' : 'readings'}'),
+                segments: const [
+                  ButtonSegment(value: 'electricity', label: Text('전기 검침')),
+                  ButtonSegment(value: 'water', label: Text('수도 검침')),
+                  ButtonSegment(value: 'invoice', label: Text('고지서')),
+                ],
+                selected: {at},
+                onSelectionChanged: (v) {
+                  final path = '/b/$bid/settle/$month?step=${v.first}';
+                  // 전기 ↔ 수도는 같은 화면이라 넣던 숫자가 그대로 남는다
+                  at != 'invoice' && v.first != 'invoice' ? context.go(path) : go(path);
+                },
               ),
             ),
           ),
@@ -107,7 +116,7 @@ class SettleScreen extends StatelessWidget {
         Expanded(
           child: invoice
               ? InvoiceStep(key: ValueKey('i$month'), month: month, onNext: () => go('/b/$bid?m=$month&view=review'))
-              : ReadingsStep(key: ValueKey('r$month'), month: month, onNext: () => go('/b/$bid/settle/$month?step=invoice')),
+              : ReadingsStep(key: ValueKey('r$month'), month: month, water: at == 'water', onNext: () => go('/b/$bid?m=$month&view=review')),
         ),
       ]),
     );

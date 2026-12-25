@@ -16,8 +16,10 @@ class DraftValue {
   final double? read;
   final double? saved;
 
-  /// 지난달 지침(계량기만).
+  /// 지난달 지침·사용량과 배수(계량기만).
   final double? last;
+  final double? lastUsage;
+  final double multiply;
 
   /// 읽은 값에 붙은 서버 점검 말. 값을 고치면 더는 맞지 않아 보이지 않는다.
   final List<String> notes;
@@ -25,14 +27,18 @@ class DraftValue {
   final TextEditingController ctl = TextEditingController();
   late final String _initial;
 
-  DraftValue({required this.label, required this.unit, this.read, this.saved, this.last, this.notes = const [], this.photoUrl}) {
+  DraftValue({required this.label, required this.unit, this.read, this.saved, this.last, this.lastUsage, this.multiply = 1, this.notes = const [], this.photoUrl}) {
     final v = read ?? saved;
     _initial = v == null ? '' : num2(v);
     ctl.text = _initial;
   }
 
   double? get value => double.tryParse(ctl.text.replaceAll(',', '').trim());
+  bool get blank => ctl.text.trim().isEmpty;
   bool get missing => value == null || value! < 0;
+
+  /// 이번 사용량(계량기만) — 지난달 것과 견주면 잘못 읽은 숫자가 보인다.
+  double? get usage => value == null || (last ?? 0) <= 0 || value! < last! ? null : (value! - last!) * multiply;
 
   /// 지난달보다 작거나 소수점이 빠진 듯한 지침 — 그대로 저장하면 사용량이 크게 틀린다.
   bool get doubtful {
@@ -43,7 +49,7 @@ class DraftValue {
 
   /// 이 칸 아래 보여 줄 말. 없으면 볼 것이 없는 칸이다.
   List<String> get remarks {
-    if (ctl.text.trim().isEmpty) return ['사진에서 찾지 못했습니다. 직접 넣어 주세요'];
+    if (blank) return ['사진에서 찾지 못했습니다. 비워 두면 나중에 넣을 수 있습니다'];
     if (missing) return ['숫자만 넣어 주세요 (예: 53206.8)'];
     if (ctl.text == _initial && notes.isNotEmpty) return notes;
     return [
@@ -55,7 +61,7 @@ class DraftValue {
   void dispose() => ctl.dispose();
 }
 
-/// 계량기 하나의 수도·전기 칸. 서버는 둘을 한 번에 저장하므로, 한쪽만 읽었으면 다른 쪽은 저장된 값을 함께 보낸다.
+/// 계량기 하나의 수도·전기 칸. 전기와 수도는 읽는 날이 달라, 이번 사진에 없는 쪽은 null 이고 저장할 때도 보내지 않는다.
 class DraftMeter {
   final Room room;
   final DraftValue? water;
@@ -75,6 +81,9 @@ class ReadDraft {
   final List<String> notes;
   final String? waterPhoto;
   final List<String> electricityPhotos;
+
+  /// 검산하지 못한 것 — 고칠 칸이 없으니 알리기만 한다.
+  List<String> get unchecked => {for (final r in requests) ...r.unchecked}.toList();
 
   /// 처음부터 봐 달라고 할 칸 — 고치는 동안 자리가 바뀌지 않게 한 번만 고른다.
   late final List<DraftValue> toCheck = [for (final v in values) if (v.remarks.isNotEmpty) v];
@@ -126,6 +135,11 @@ class ReadDraft {
     final billOf = {for (final b in bills) b.roomId: b};
     final lastOf = {for (final b in lastBills) b.roomId: b};
     final meters = <DraftMeter>[];
+    // 검침표(여러 계량기)를 올렸으면 빠진 계량기도 칸을 만들어 묻는다. 계량기 한둘만 찍은 사진이면 묻지 않는다.
+    final sheets = {
+      for (final type in const ['water', 'electricity'])
+        if ({for (final r in requests) for (final m in r.readings) if (m.type == type) m.meterId}.length >= 3) type,
+    };
     for (final room in rooms) {
       (ReadRequest, MeterRead)? find(String type) {
         for (final r in requests.reversed) {
@@ -137,12 +151,11 @@ class ReadDraft {
       }
 
       final water = find('water'), electricity = find('electricity');
-      if (water == null && electricity == null) continue;
       final bill = billOf[room.roomId], last = lastOf[room.roomId];
-      DraftValue? value((ReadRequest, MeterRead)? hit, String type, double? saved, double? before) {
+      DraftValue? value((ReadRequest, MeterRead)? hit, String type, double? saved, double? before, double? beforeUsage, double fixed) {
         final s = (saved ?? 0) > 0 ? saved : null;
-        // 계량기가 없는 쪽(지난달 값도 저장된 값도 없음)은 칸을 만들지 않는다
-        if (hit == null && s == null && (before ?? 0) <= 0) return null;
+        // 이미 저장했거나, 계량기가 없거나(지난달 값 없음), 고정 사용량이면 물을 것이 없다
+        if (hit == null && (s != null || !sheets.contains(type) || (before ?? 0) <= 0 || fixed > 0)) return null;
         final label = '${meterName(room)} ${type == 'water' ? '수도' : '전기'}';
         return DraftValue(
           label: label,
@@ -150,18 +163,17 @@ class ReadDraft {
           read: hit?.$2.value,
           saved: s,
           last: before,
+          lastUsage: beforeUsage,
+          multiply: type == 'electricity' && room.measureMultiply > 0 ? room.measureMultiply : 1,
           notes: hit == null ? const [] : notesFor(hit.$1, label),
           photoUrl: hit?.$1.photoUrl(hit.$2.photo),
         );
       }
 
-      meters.add(DraftMeter(
-        room,
-        value(water, 'water', bill?.waterMeasure, last?.waterMeasure),
-        value(electricity, 'electricity', bill?.electricityMeasure, last?.electricityMeasure),
-        water?.$1.photoUrl(water.$2.photo) ?? bill?.waterMeterPhoto,
-        electricity?.$1.photoUrl(electricity.$2.photo) ?? bill?.electricityMeterPhoto,
-      ));
+      final w = value(water, 'water', bill?.waterMeasure, last?.waterMeasure, last?.waterUsage, room.strictWater);
+      final e = value(electricity, 'electricity', bill?.electricityMeasure, last?.electricityMeasure, last?.electricityUsage, room.strictElectricity);
+      if (w == null && e == null) continue;
+      meters.add(DraftMeter(room, w, e, water?.$1.photoUrl(water.$2.photo), electricity?.$1.photoUrl(electricity.$2.photo)));
     }
 
     return ReadDraft._(
@@ -179,12 +191,19 @@ class ReadDraft {
     );
   }
 
-  /// 화면에 보일 칸 — 고지서, 전기 지침, 수도 지침 순. 사진에 없고 이미 저장된 칸은 뺀다.
-  List<DraftValue> get values => [
-        ...invoices.values,
-        for (final m in meters) ?m.electricity,
-        for (final m in meters) ?m.water,
-      ].where((v) => v.read != null || v.saved == null).toList();
+  /// 화면에 보일 칸 묶음. 사진에 없고 이미 저장된 칸은 뺀다.
+  late final List<(String, List<DraftValue>)> groups = [
+    for (final (name, all) in [
+      ('전기 고지서', [for (final e in invoices.entries) if (e.key.startsWith('E_')) e.value]),
+      ('수도 고지서', [for (final e in invoices.entries) if (e.key.startsWith('W_')) e.value]),
+      ('전기 검침', [for (final m in meters) ?m.electricity]),
+      ('수도 검침', [for (final m in meters) ?m.water]),
+    ])
+      if (all.any(_shown)) (name, all.where(_shown).toList()),
+  ];
+  static bool _shown(DraftValue v) => v.read != null || v.saved == null;
+
+  List<DraftValue> get values => [for (final g in groups) ...g.$2];
 
   /// 읽은 값이 모두 이미 저장돼 있다 — 다시 보여 줄 것이 없다.
   bool get alreadySaved => values.every((v) => v.read != null && v.read == v.saved);

@@ -7,6 +7,8 @@ import { planWarnings } from './plan-warnings';
 import { PlansService } from './plans.service';
 import { UnitsService } from './units.service';
 import { InvoiceMonth, invoiceWarnings } from './invoice-warnings';
+import { payables } from './statement-amounts';
+import { SettingsService } from './settings.service';
 import { PhotoUrlService } from '../upload/photo-url.service';
 
 export interface Issue {
@@ -55,6 +57,7 @@ export class MonthsService {
     private readonly units: UnitsService,
     private readonly plans: PlansService,
     private readonly photoUrls: PhotoUrlService,
+    private readonly settings: SettingsService,
   ) {}
 
   // ── 입력값 ──────────────────────────────────────────────
@@ -193,6 +196,10 @@ export class MonthsService {
         message: `이번 달 검침이 없는 계량기 ${readings.missing.length}개: ${readings.missing.slice(0, 5).join(', ')}${readings.missing.length > 5 ? ' 외' : ''}`,
       });
     }
+    // 전기와 수도는 따로 들어온다 — 한쪽만 있는 채로 계산하면 그 호실의 몫이 0 원이 되고 남들이 나눠 낸다
+    for (const [name, r] of [['전기', readings.electricity], ['수도', readings.water]] as const) {
+      if (r.half.length) issues.push({ level: 'error', message: `${name} 검침이 아직 없는 계량기 ${r.half.length}개: ${r.half.slice(0, 5).join(', ')}${r.half.length > 5 ? ' 외' : ''}` });
+    }
     if (readings.entered === 0) issues.push({ level: 'error', message: '이번 달 검침이 하나도 없습니다. 검침부터 입력해주세요' });
 
     // 사용량 검산(호실 합계 vs 고지서 사용량)
@@ -225,6 +232,14 @@ export class MonthsService {
     const compare: Record<string, number> = {};
     for (const r of last) compare[String(r.unit_number)] = num(r.total);
 
+    // 명세서에 찍힐 금액 — 확정하기 전에도 같은 숫자를 보게
+    const due = result
+      ? payables(
+          result.units.map((u) => ({ chargeMonth: month, unitName: u.name, area: u.area, lines: u.lines, groups: u.groups, total: u.total.amount, plan })),
+          await this.settings.get(buildingId),
+        )
+      : [];
+
     // 요금표가 이상해 보이면(0원 항목 · 지난달에 있던 항목이 빠짐) 경고 — 확정은 막지 않는다
     for (const message of planWarnings(plan, last.map((r: any) => r.lines ?? []))) issues.push({ level: 'warning', message });
 
@@ -238,7 +253,7 @@ export class MonthsService {
       plan: { source: eff.source, effectiveFrom: eff.effectiveFrom, preset: plan.preset ?? null, roundingMode: plan.roundingMode, groups: plan.groups },
       inputs: { required },
       readings,
-      result,
+      result: result && { ...result, units: result.units.map((u, i) => ({ ...u, due: due[i].due, slips: due[i].slips })) },
       issues,
       compare,
       issued: { count: issued[0]?.n ?? 0, issuedAt: issued[0]?.at ?? null },
@@ -258,18 +273,38 @@ export class MonthsService {
     return invoiceWarnings({ month, values: inputs }, past, prevMonth(month));
   }
 
-  /** 그달 검침 현황: 계량기 행 전체 대비 bill 이 있는 행. */
+  /**
+   * 그달 검침 현황: 계량기 행 전체 대비 bill 이 있는 행 + 전기·수도 따로.
+   * 읽어야 할 계량기 = 지난 석 달 안에 지침이 있었고 고정 사용량이 아닌 것. half 는 다른 쪽은 저장됐는데 이쪽만 없는 계량기.
+   */
   async readings(buildingId: number, month: string) {
     const rows = await this.dataSource.query(
-      `SELECT r.room_id, COALESCE(NULLIF(r.measure_machine, ''), r.room_name) AS label,
-              EXISTS (SELECT 1 FROM bills b WHERE b.room_id = r.room_id AND b.charge_month = $2) AS has_bill
-       FROM rooms r WHERE r.building_id = $1 ORDER BY r.room_id`,
-      [buildingId, month],
+      `SELECT r.room_id, COALESCE(NULLIF(r.measure_machine, ''), r.room_name) AS label, r.strict_water, r.strict_electricity,
+              c.room_id IS NOT NULL AS has_bill, c.water, c.electricity, p.water AS last_water, p.electricity AS last_electricity
+       FROM rooms r
+       LEFT JOIN (SELECT room_id, MAX(water_measure) AS water, MAX(electricity_measure) AS electricity
+                  FROM bills WHERE building_id = $1 AND charge_month = $2 GROUP BY room_id) c ON c.room_id = r.room_id
+       LEFT JOIN (SELECT room_id, MAX(water_measure) AS water, MAX(electricity_measure) AS electricity
+                  FROM bills WHERE building_id = $1 AND charge_month < $2 AND charge_month >= $3 GROUP BY room_id) p ON p.room_id = r.room_id
+       WHERE r.building_id = $1 ORDER BY r.room_id`,
+      [buildingId, month, prevMonth(prevMonth(prevMonth(month)))],
     );
+    const side = (kind: Utility) => {
+      const expected = rows.filter((r: any) => num(r[kind]) > 0 || (num(r[`strict_${kind}`]) <= 0 && num(r[`last_${kind}`]) > 0));
+      const missing = expected.filter((r: any) => !(num(r[kind]) > 0));
+      return {
+        total: expected.length,
+        entered: expected.length - missing.length,
+        missing: missing.map((r: any) => String(r.label)),
+        half: missing.filter((r: any) => r.has_bill).map((r: any) => String(r.label)),
+      };
+    };
     return {
       total: rows.length,
       entered: rows.filter((r: any) => r.has_bill).length,
       missing: rows.filter((r: any) => !r.has_bill).map((r: any) => String(r.label)),
+      electricity: side('electricity'),
+      water: side('water'),
     };
   }
 
@@ -365,14 +400,16 @@ export class MonthsService {
     return this.statements(buildingId, month);
   }
 
-  async statements(buildingId: number, month: string) {
-    assertMonth(month);
+  /** 확정 명세서. month 를 빼면 모든 달(새 달부터). */
+  async statements(buildingId: number, month?: string) {
+    if (month !== undefined) assertMonth(month);
     // paid_at(DATE)은 글자로 읽는다 — pg 가 Date 로 바꾸면 서버 시간대에 따라 하루 앞당겨진다
     const rows = await this.dataSource.query(
-      `SELECT *, to_char(paid_at, 'YYYY-MM-DD') AS paid_on FROM statements WHERE building_id = $1 AND charge_month = $2 ORDER BY unit_number`,
-      [buildingId, month],
+      `SELECT *, to_char(paid_at, 'YYYY-MM-DD') AS paid_on FROM statements
+       WHERE building_id = $1 AND ($2::text IS NULL OR charge_month = $2) ORDER BY charge_month DESC, unit_number`,
+      [buildingId, month ?? null],
     );
-    return rows.map((r: any) => ({
+    const views = rows.map((r: any) => ({
       statementId: Number(r.statement_id),
       unitId: r.unit_id === null ? null : Number(r.unit_id),
       chargeMonth: r.charge_month,
@@ -392,6 +429,28 @@ export class MonthsService {
         ? { preset: r.plan_snapshot.preset ?? null, groups: r.plan_snapshot.groups, roundingMode: (r.plan_snapshot.roundingMode ?? 'end') as 'end' | 'item' }
         : null,
     }));
+    const settings = await this.settings.get(buildingId);
+    // 양식은 달마다 정해지므로(엑셀과 같게) 달끼리 묶어 계산한다
+    const due = new Map<number, ReturnType<typeof payables>[number]>();
+    for (const m of new Set<string>(views.map((v: any) => v.chargeMonth))) {
+      const group = views.filter((v: any) => v.chargeMonth === m);
+      payables(group, settings).forEach((d, i) => due.set(group[i].statementId, d));
+    }
+    return views.map((v: any) => ({ ...v, ...due.get(v.statementId)! }));
+  }
+
+  /** 장부 — 모든 달의 명세서(항목 줄은 빼고)와 호실별 사용량. 미납 모아 보기와 호실의 지난 달 견주기에 쓴다. */
+  async ledger(buildingId: number) {
+    const usage = await this.dataSource.query(
+      `SELECT b.charge_month, u.unit_number, SUM(b.electricity_usage) AS electricity, SUM(b.water_usage) AS water
+       FROM bills b JOIN unit_meters um ON um.room_id = b.room_id JOIN units u ON u.unit_id = um.unit_id
+       WHERE b.building_id = $1 GROUP BY 1, 2 ORDER BY 1, 2`,
+      [buildingId],
+    );
+    return {
+      statements: (await this.statements(buildingId)).map(({ lines: _lines, plan: _plan, ...s }: any) => s),
+      usage: usage.map((r: any) => ({ month: r.charge_month, unitNumber: Number(r.unit_number), electricity: num(r.electricity), water: num(r.water) })),
+    };
   }
 
   /** 입금 기록(완납·부분·메모). 금액은 0 이상. */

@@ -64,7 +64,7 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, BillySpace.lg, 2, BillySpace.sm),
+      padding: const EdgeInsets.fromLTRB(0, BillySpace.xl, 0, BillySpace.sm),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [

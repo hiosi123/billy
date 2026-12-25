@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../models/v2.dart';
 import '../../providers/app_provider.dart';
 import '../../services/file_saver.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/payment_sheet.dart';
 import '../../widgets/ui.dart';
-import 'review_view.dart' show BigTotal, UnitBillCard;
 
-/// 확정 명세서와 입금. 엑셀은 확정본 그대로(다시 계산하지 않는다).
+/// 확정한 달 — 누가 냈고 누가 남았나. 받은 돈은 한 번 눌러 적고, 엑셀은 확정본 그대로 받는다.
 class StatementsView extends StatefulWidget {
   final String month;
   const StatementsView({super.key, required this.month});
@@ -20,8 +21,8 @@ class StatementsView extends StatefulWidget {
 class _StatementsViewState extends State<StatementsView> {
   List<UnitBill>? _items;
   Object? _error;
-  bool _loading = true;
   int _seq = 0;
+  final _busy = <int>{};
 
   @override
   void initState() {
@@ -38,23 +39,12 @@ class _StatementsViewState extends State<StatementsView> {
   Future<void> _load() async {
     final p = context.read<AppProvider>();
     final seq = ++_seq;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       final r = await p.api.getStatements(p.buildingId!, widget.month);
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _items = r;
-        _loading = false;
-      });
+      if (mounted && seq == _seq) setState(() => _items = r);
     } catch (e) {
-      if (!mounted || seq != _seq) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
+      if (mounted && seq == _seq) setState(() => _error = e);
     }
   }
 
@@ -69,234 +59,134 @@ class _StatementsViewState extends State<StatementsView> {
     }
   }
 
-  Future<void> _openPayment(UnitBill s) async {
-    final updated = await showModalBottomSheet<UnitBill>(
-      context: context,
-      isScrollControlled: true,
-      useRootNavigator: true,
-      builder: (_) => _PaymentSheet(bill: s),
-    );
-    if (updated != null && mounted) {
-      setState(() => _items = [for (final x in _items ?? <UnitBill>[]) x.statementId == updated.statementId ? updated : x]);
+  void _replace(UnitBill u) => setState(() => _items = [for (final x in _items ?? <UnitBill>[]) x.statementId == u.statementId ? u : x]);
+
+  /// 오늘 다 받은 것으로 적는다. 잘못 눌렀으면 바로 되돌린다(메모와 먼저 받은 금액은 그대로 남는다).
+  Future<void> _received(UnitBill s) async {
+    final p = context.read<AppProvider>();
+    final bid = p.buildingId!;
+    if (!_busy.add(s.statementId!)) return;
+    setState(() {});
+    try {
+      final done = await p.api.recordPayment(bid, s.statementId!, paidAmount: s.due, paidAt: todayText(), memo: s.memo);
+      if (!mounted) return;
+      _replace(done);
+      showSnack(context, '${s.title} ${wonText(s.due)} 받음', action: (
+        label: '되돌리기',
+        run: () async {
+          try {
+            final back = await p.api.recordPayment(bid, s.statementId!, paidAmount: s.paidAmount, paidAt: s.paidAt, memo: s.memo);
+            if (mounted) _replace(back);
+          } catch (e) {
+            if (mounted) showSnack(context, errorText(e), error: true);
+          }
+        },
+      ));
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e), error: true);
+    } finally {
+      _busy.remove(s.statementId);
+      if (mounted) setState(() {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final items = _items ?? const <UnitBill>[];
-    final total = items.fold(0.0, (s, x) => s + x.total);
-    final paid = items.fold(0.0, (s, x) => s + (x.paidAmount > x.total ? x.total : x.paidAmount));
-    return Column(
-      children: [
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.md, BillySpace.gutter, BillySpace.xl),
-              children: [
-                ContentWidth(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_loading && _items == null)
-                        const LoadingView()
-                      else if (_error != null)
-                        ErrorBanner(message: '명세서를 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
-                      else ...[
-                        BigTotal(amount: total, caption: [
-                          total - paid > 0 ? '아직 받지 못한 금액 ${wonText(total - paid)}' : '모두 받았습니다',
-                        ]),
-                        for (final s in items)
-                          UnitBillCard(
-                              bill: s,
-                              // 명세서에서는 사용량보다 입금 내역이 궁금하다
-                              info: [
-                                if (s.paidAmount > 0 && !s.paid) '${wonText(s.paidAmount)} 받음',
-                                if (s.paidAt != null) '입금 ${s.paidAt}',
-                                if ((s.memo ?? '').isNotEmpty) s.memo!,
-                              ],
-                              footer: SizedBox(
-                                width: double.infinity,
-                                height: 44,
-                                child: OutlinedButton.icon(
-                                  onPressed: () => _openPayment(s),
-                                  icon: const Icon(Icons.payments_outlined, size: 18),
-                                  label: Text(s.paidAmount > 0 || s.paidAt != null ? '입금 기록 고치기' : '입금 기록하기'),
-                                ),
-                              ),
-                              trailing: InkWell(
-                                onTap: () => _openPayment(s),
-                                borderRadius: BorderRadius.circular(BillyRadius.sm),
-                                child: Padding(
-                                  // 손가락으로 누르기 쉽게 위아래를 넉넉히(칩만 누르면 28px 였다)
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                                  child: StatusChip(
-                                    s.paid ? '완납' : s.partlyPaid ? '일부' : '미납',
-                                    tone: s.paid ? Tone.ok : s.partlyPaid ? Tone.warn : Tone.error,
-                                  ),
-                                ),
-                              ),
-                            ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    final due = items.fold(0.0, (s, x) => s + x.due);
+    final left = items.fold(0.0, (s, x) => s + x.unpaid);
+    final waiting = items.where((x) => !x.paid).length;
+    return Column(children: [
+      Expanded(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(BillySpace.gutter, BillySpace.xl, BillySpace.gutter, BillySpace.xl),
+            children: [
+              ContentWidth(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (_error != null)
+                    ErrorBanner(message: '명세서를 불러오지 못했습니다: ${errorText(_error!)}', onRetry: _load)
+                  else if (_items == null)
+                    const LoadingView()
+                  else ...[
+                    Text(waiting == 0 ? '모두 받았습니다' : '받을 돈 · $waiting곳', style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
+                    Align(alignment: Alignment.centerLeft, child: MoneyText(waiting == 0 ? due : left, size: 36)),
+                    const SizedBox(height: BillySpace.md),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: due <= 0 ? 1 : (due - left) / due,
+                        minHeight: 8,
+                        color: BillyColors.success,
+                        backgroundColor: BillyColors.border,
+                        semanticsLabel: '받은 비율',
+                      ),
+                    ),
+                    const SizedBox(height: BillySpace.sm),
+                    Text(keepAll('전체 ${wonText(due)} 중 ${wonText(due - left)} 받음'), style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+                    const SizedBox(height: BillySpace.lg),
+                    for (final s in items)
+                      _ReceiveRow(
+                        s,
+                        busy: _busy.contains(s.statementId),
+                        onOpen: () => context.go('/b/${context.read<AppProvider>().buildingId}/unit/${s.unitNumber}?m=${widget.month}'),
+                        onReceived: () => _received(s),
+                      ),
+                  ],
+                ]),
+              ),
+            ],
           ),
         ),
-        if (items.isNotEmpty) BottomAction(label: '엑셀 명세서 받기', onPressed: _excel),
-      ],
-    );
+      ),
+      if (items.isNotEmpty) BottomAction(label: '엑셀 명세서 받기', onPressed: _excel),
+    ]);
   }
 }
 
-class _PaymentSheet extends StatefulWidget {
+/// 호실 한 줄 — 이름·금액, 오른쪽에 '받음' 단추(다 받았으면 날짜).
+class _ReceiveRow extends StatelessWidget {
   final UnitBill bill;
-  const _PaymentSheet({required this.bill});
-
-  @override
-  State<_PaymentSheet> createState() => _PaymentSheetState();
-}
-
-class _PaymentSheetState extends State<_PaymentSheet> {
-  late final TextEditingController _amount;
-  late final TextEditingController _memo;
-  DateTime? _date;
-
-  @override
-  void initState() {
-    super.initState();
-    final b = widget.bill;
-    _amount = TextEditingController(text: b.paidAmount > 0 ? b.paidAmount.round().toString() : '');
-    _memo = TextEditingController(text: b.memo ?? '');
-    _date = b.paidAt != null ? DateTime.tryParse(b.paidAt!) : null;
-  }
-
-  @override
-  void dispose() {
-    _amount.dispose();
-    _memo.dispose();
-    super.dispose();
-  }
-
-  String? get _dateText => _date == null ? null : '${_date!.year}-${_date!.month.toString().padLeft(2, '0')}-${_date!.day.toString().padLeft(2, '0')}';
-
-  bool _busy = false;
-  String? _error; // 창 안에 보인다 — 스낵바는 이 창 뒤에 깔려 안 보였다
-
-  Future<void> _save({double? amount}) async {
-    if (_busy) return;
-    final p = context.read<AppProvider>();
-    final text = _amount.text.replaceAll(',', '').replaceAll('원', '').trim();
-    final v = amount ?? (text.isEmpty ? 0 : double.tryParse(text));
-    // 예전엔 숫자가 아닌 글자를 넣고 저장하면 0원으로 저장돼 입금 기록이 지워졌다
-    if (v == null || v < 0) {
-      setState(() => _error = '입금액은 0 이상의 숫자로 넣어 주세요');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final d = (v > 0 && _date == null) ? DateTime.now() : _date;
-      final updated = await p.api.recordPayment(p.buildingId!, widget.bill.statementId!,
-          paidAmount: v,
-          paidAt: v > 0 ? '${d!.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}' : null,
-          memo: _memo.text.trim());
-      if (mounted) Navigator.pop(context, updated);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = errorText(e);
-        });
-      }
-    }
-  }
-
-  Future<void> _clear() async {
-    final ok = await confirmAction(context, title: '입금 기록을 지울까요?', message: '받은 금액·입금일·메모가 지워지고 미납으로 돌아갑니다.', ok: '지우기');
-    if (ok && mounted) await _save(amount: 0);
-  }
+  final bool busy;
+  final VoidCallback onOpen;
+  final VoidCallback onReceived;
+  const _ReceiveRow(this.bill, {required this.busy, required this.onOpen, required this.onReceived});
 
   @override
   Widget build(BuildContext context) {
-    final b = widget.bill;
-    // 작은 폰 + 키보드면 창이 화면보다 길다 — 스크롤되게, 아래 시스템 단추에 가리지 않게
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(BillySpace.xl, 0, BillySpace.xl, MediaQuery.of(context).viewInsets.bottom + BillySpace.xl),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('${b.title} 입금', style: BillyText.title),
-          const SizedBox(height: BillySpace.xs),
-          Row(children: [
-            Text('청구 ', style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
-            MoneyText(b.total, size: 14),
-          ]),
-          const SizedBox(height: BillySpace.lg),
-          TextField(
-            controller: _amount,
-            keyboardType: TextInputType.number,
-            style: BillyText.money(16, weight: FontWeight.w400),
-            decoration: InputDecoration(labelText: '입금액', suffixText: '원', helperText: '일부만 받았으면 받은 금액만 넣으세요'),
+    final day = DateTime.tryParse(bill.paidAt ?? '');
+    return InkWell(
+      onTap: onOpen,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 76),
+        padding: const EdgeInsets.symmetric(vertical: BillySpace.sm),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: BillyColors.border))),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(bill.title, style: BillyText.body, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(wonText(bill.due), style: BillyText.money(18)),
+              if (bill.partlyPaid)
+                Text('${wonText(bill.paidAmount)} 받고 ${wonText(bill.unpaid)} 남음', style: BillyText.caption.copyWith(color: BillyColors.warning)),
+              if ((bill.memo ?? '').isNotEmpty) Text(bill.memo!, style: BillyText.caption.copyWith(color: BillyColors.textSecondary)),
+            ]),
           ),
-          const SizedBox(height: BillySpace.md),
-          OutlinedButton.icon(
-            onPressed: () async {
-              final d = await showDatePicker(
-                context: context,
-                useRootNavigator: true,
-                initialDate: _date ?? DateTime.now(),
-                firstDate: DateTime(2020),
-                lastDate: DateTime.now().add(const Duration(days: 365)),
-              );
-              if (d != null) setState(() => _date = d);
-            },
-            icon: const Icon(Icons.event_rounded),
-            label: Text(_dateText == null ? '입금일 고르기(비우면 오늘)' : '입금일 $_dateText'),
-          ),
-          const SizedBox(height: BillySpace.md),
-          TextField(controller: _memo, decoration: const InputDecoration(labelText: '메모(선택)')),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: BillySpace.md),
-              child: Text(keepAll(_error!), style: BillyText.caption.copyWith(color: BillyColors.error)),
+          const SizedBox(width: BillySpace.md),
+          if (bill.paid)
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.check_rounded, size: 20, color: BillyColors.success),
+              const SizedBox(width: BillySpace.xs),
+              Text(day == null ? '받음' : '${day.month}월 ${day.day}일', style: BillyText.body.copyWith(color: BillyColors.success)),
+            ])
+          else
+            OutlinedButton(
+              onPressed: busy ? null : onReceived,
+              style: OutlinedButton.styleFrom(minimumSize: const Size(76, 48), padding: const EdgeInsets.symmetric(horizontal: BillySpace.lg)),
+              child: Text('받음', semanticsLabel: '${bill.title} 받음'),
             ),
-          const SizedBox(height: BillySpace.lg),
-          // 폰 폭에서 단추 셋이 한 줄이면 '입금 취소'가 두 줄로 깨졌다 — 지우기는 받은 기록이 있을 때만 아래 줄에
-          Row(children: [
-            Expanded(
-              child: SizedBox(height: 46, child: OutlinedButton(onPressed: _busy ? null : () => _save(amount: b.total), child: const Text('완납'))),
-            ),
-            const SizedBox(width: BillySpace.sm),
-            Expanded(
-              child: SizedBox(
-                height: 46,
-                child: FilledButton(
-                  onPressed: _busy ? null : () => _save(),
-                  child: _busy
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: BillyColors.onDark))
-                      : const Text('저장'),
-                ),
-              ),
-            ),
-          ]),
-          if (b.paidAmount > 0 || b.paidAt != null) ...[
-            const SizedBox(height: BillySpace.xs),
-            TextButton(
-              onPressed: _busy ? null : _clear,
-              style: TextButton.styleFrom(foregroundColor: BillyColors.error),
-              child: const Text('입금 기록 지우기'),
-            ),
-          ],
-        ],
-      ),
+          const Icon(Icons.chevron_right_rounded, color: BillyColors.textHint),
+        ]),
       ),
     );
   }

@@ -2,7 +2,8 @@ import * as ExcelJS from 'exceljs';
 import { computePlan } from './engine/engine';
 import { EngineUnitResult } from './engine/types';
 import { basicV1Plan, legacyV1Plan } from './presets';
-import { apportionWon, StatementExcelService, toLegacyRow } from './statement-excel.service';
+import { apportionWon, payables, toLegacyRow } from './statement-amounts';
+import { StatementExcelService } from './statement-excel.service';
 import { ExcelService, LEGACY_TEMPLATE_TEXT } from '../bills/excel.service';
 import { BUILDING_ROOMS, MONTHS } from './testing/golden-2026';
 import { GOLDEN_BASE_COST, GOLDEN_FEES, toEngineInput } from './testing/engine-input';
@@ -211,5 +212,18 @@ describe('명세서 — 항목마다(item) 요금표', () => {
       expect(at('G36')).toEqual(want('G36', floor10(sum(ws, 'G', 26, 30) + sum(ws, 'G', 32, 34))));
       expect(won(ws, 'AB6') + won(ws, 'AD5')).toBe(won(ws, 'AB7'));
     }
+  });
+});
+
+describe('payables — 앱이 보여 주는 납부 금액', () => {
+  it('기존 양식: 엑셀에 찍힌 관리비 총계와 징수대행 총계를 더한 값과 같다', async () => {
+    const { wb, result } = await renderGolden('end');
+    const due = payables(result.units.map((u) => asStatement(u, 'end') as any), { truncateUnit: 10, lateFeeRate: 0.02 });
+    due.forEach((d, i) => {
+      const ws = wb.worksheets[i];
+      expect(d.slips.map((s) => s.amount)).toEqual([won(ws, 'AB6'), won(ws, 'AB28')]);
+      expect(d.due).toBe(won(ws, 'AB6') + won(ws, 'AB28'));
+      expect(d.dueOn).toBe(ws.getCell('G19').value);
+    });
   });
 });

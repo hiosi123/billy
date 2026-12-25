@@ -255,7 +255,7 @@ class _InvoiceStepState extends State<InvoiceStep> {
             ],
           ),
         ),
-        BottomAction(label: '저장하고 금액 보기', onPressed: _loading || _error != null ? null : _saveAndNext),
+        BottomAction(label: '저장', onPressed: _loading || _error != null ? null : _saveAndNext),
       ],
     );
   }

@@ -7,7 +7,7 @@ import { RoomsService } from '../rooms/rooms.service';
 import { CreateBillDto } from './dto/create-bill.dto';
 import { UsageDto } from './dto/usage.dto';
 import { CalculateBillDto } from './dto/calculate-bill.dto';
-import { BillCalc, calculateDifference } from './bill-calc';
+import { BillCalc, readingUsage } from './bill-calc';
 import { legacyCalculate } from '../billing/legacy-calc';
 
 /** 조건 조회 결과(bills + rooms + floors 조인). 기존 Go 의 BillInfo. */
@@ -153,134 +153,78 @@ export class BillsService {
   }
 
   /**
-   * 검침값 입력 → 지난달 대비 사용량 계산 후 이번달 청구 생성/갱신. (Go: InsertMeasure)
+   * 검침값 입력 → 지난 지침 대비 사용량 계산 후 이번달 청구 생성/갱신. (Go: InsertMeasure)
+   * 전기와 수도는 읽는 날이 달라 한쪽만 올 수 있다. 안 온 쪽은 저장된 값을 두고, 그것도 없으면 '아직 없음'(지침 0·사용량 0)이다 —
+   * 0 을 '한 바퀴 돈 것'으로 읽어 가짜 사용량을 만들지 않는다.
    */
   async insertMeasure(usage: UsageDto) {
     if (!/^\d{6}$/.test(usage.ChargeMonth)) {
       throw new BadRequestException('charge month 형식이 올바르지 않습니다 (YYYYMM)');
     }
-    const lastMonth = prevMonth(usage.ChargeMonth);
+    const month = usage.ChargeMonth;
+    const rooms = new Map((await this.roomsService.findByBuildingId(usage.BuildingId)).map((r) => [r.roomId, r]));
+    const last = await this.lastMeasures(usage.BuildingId, month);
+    const thisMonth = await this.getByMonth(month, usage.BuildingId);
+    const existing = thisMonth.find((b) => b.roomId === usage.RoomId);
 
-    const lastMonthBills = await this.getByMonth(lastMonth, usage.BuildingId);
-    const thisMonthBills = await this.getByMonth(usage.ChargeMonth, usage.BuildingId);
+    const side = (roomId: number, kind: 'water' | 'electricity', given: number | undefined, saved: number) => {
+      const room = rooms.get(roomId);
+      const fixed = (kind === 'water' ? room?.strictWater : room?.strictElectricity) ?? 0;
+      return readingUsage(given ?? saved, last.get(roomId)?.[kind] ?? null, kind === 'water' ? 1 : (room?.measureMultiply ?? 1), fixed);
+    };
+    const water = side(usage.RoomId, 'water', usage.WaterMeasure, existing?.waterMeasure ?? 0);
+    const electricity = side(usage.RoomId, 'electricity', usage.ElectricityMeasure, existing?.electricityMeasure ?? 0);
+    const bill: Partial<Bill> = {
+      waterMeasure: water.measure,
+      waterUsage: water.usage,
+      electricityMeasure: electricity.measure,
+      electricityUsage: electricity.usage,
+      roomId: usage.RoomId,
+      floorId: usage.FloorId,
+      buildingId: usage.BuildingId,
+      chargeMonth: month,
+    };
+    // 계량기 사진 URL(제공된 경우에만 갱신 — 구버전 클라이언트가 덮어쓰지 않도록)
+    if (usage.WaterMeterPhoto !== undefined) bill.waterMeterPhoto = usage.WaterMeterPhoto;
+    if (usage.ElectricityMeterPhoto !== undefined) bill.electricityMeterPhoto = usage.ElectricityMeterPhoto;
 
-    const thisMonthBillsMap = new Map<number, Bill>();
-    for (const b of thisMonthBills) thisMonthBillsMap.set(b.roomId, b);
-
-    const rooms = await this.roomsService.findByBuildingId(usage.BuildingId);
-    const roomMultiplyMap = new Map<number, Room>();
-    for (const r of rooms) roomMultiplyMap.set(r.roomId, r);
-
-    const defaultMulti = (): Partial<Room> => ({ measureMultiply: 1, strictWater: 0, strictElectricity: 0 });
-
-    let newBill: Bill | null = null;
-    let matchFound = false;
-
-    // 1. 지난달 청구 중 입력값과 일치하는 방을 찾아 이번달 청구 생성/갱신
-    for (const lmb of lastMonthBills) {
-      if (
-        usage.BuildingId === lmb.buildingId &&
-        usage.FloorId === lmb.floorId &&
-        usage.RoomId === lmb.roomId
-      ) {
-        matchFound = true;
-        const multi = roomMultiplyMap.get(usage.RoomId) ?? (defaultMulti() as Room);
-
-        const bill: Partial<Bill> = {
-          waterMeasure: usage.WaterMeasure,
-          waterUsage: calculateDifference(lmb.waterMeasure, usage.WaterMeasure, 1),
-          electricityMeasure: usage.ElectricityMeasure,
-          electricityUsage: calculateDifference(lmb.electricityMeasure, usage.ElectricityMeasure, multi.measureMultiply ?? 1),
-          roomId: usage.RoomId,
-          floorId: usage.FloorId,
-          buildingId: usage.BuildingId,
-          chargeMonth: usage.ChargeMonth,
-        };
-
-        // 계량기 사진 URL(제공된 경우에만 갱신 — 구버전 클라이언트가 덮어쓰지 않도록)
-        if (usage.WaterMeterPhoto !== undefined) bill.waterMeterPhoto = usage.WaterMeterPhoto;
-        if (usage.ElectricityMeterPhoto !== undefined) bill.electricityMeterPhoto = usage.ElectricityMeterPhoto;
-
-        if ((multi.strictWater ?? 0) > 0) bill.waterUsage = multi.strictWater;
-        if ((multi.strictElectricity ?? 0) > 0) bill.electricityUsage = multi.strictElectricity;
-
-        const existing = await this.getByCondition(usage.ChargeMonth, usage.RoomId, usage.FloorId, usage.BuildingId);
-        if (existing.length > 0) {
-          bill.billId = existing[0].billId;
-          await this.billsRepo.update({ billId: existing[0].billId }, bill);
-          newBill = await this.findOne(existing[0].billId);
-        } else {
-          newBill = await this.billsRepo.save(this.billsRepo.create(bill));
-        }
-        break;
-      }
+    let saved: Bill;
+    if (existing) {
+      await this.billsRepo.update({ billId: existing.billId }, bill);
+      saved = await this.findOne(existing.billId);
+    } else {
+      saved = await this.billsRepo.save(this.billsRepo.create(bill));
     }
 
-    // 2. 나머지 방들: 이번달 청구가 이미 있으면 지난달 대비 사용량 재계산 후 갱신
-    for (const lmb of lastMonthBills) {
-      if (usage.BuildingId === lmb.buildingId && usage.FloorId === lmb.floorId && usage.RoomId === lmb.roomId) {
-        continue;
-      }
-      const thisMonthBill = thisMonthBillsMap.get(lmb.roomId);
-      if (!thisMonthBill) continue;
-
-      const multi = roomMultiplyMap.get(lmb.roomId) ?? (defaultMulti() as Room);
-
-      thisMonthBill.waterUsage = calculateDifference(lmb.waterMeasure, thisMonthBill.waterMeasure, 1);
-      thisMonthBill.electricityUsage = calculateDifference(
-        lmb.electricityMeasure,
-        thisMonthBill.electricityMeasure,
-        multi.measureMultiply ?? 1,
-      );
-      if ((multi.strictWater ?? 0) > 0) thisMonthBill.waterUsage = multi.strictWater;
-      if ((multi.strictElectricity ?? 0) > 0) thisMonthBill.electricityUsage = multi.strictElectricity;
-
+    // 나머지 계량기의 이번달 사용량도 다시 — 지난달 지침을 나중에 고쳤을 수 있다
+    for (const b of thisMonth) {
+      if (b.roomId === usage.RoomId || !last.has(b.roomId)) continue;
+      const w = side(b.roomId, 'water', undefined, b.waterMeasure);
+      const e = side(b.roomId, 'electricity', undefined, b.electricityMeasure);
+      if (w.usage === b.waterUsage && e.usage === b.electricityUsage) continue;
       try {
-        await this.billsRepo.update({ billId: thisMonthBill.billId }, {
-          waterUsage: thisMonthBill.waterUsage,
-          electricityUsage: thisMonthBill.electricityUsage,
-        });
+        await this.billsRepo.update({ billId: b.billId }, { waterUsage: w.usage, electricityUsage: e.usage });
       } catch {
         // 한 방 갱신 실패가 전체를 막지 않도록 무시 (Go FIX 9 동일)
         continue;
       }
     }
-
-    if (!matchFound) {
-      // 지난달 기록이 없는 계량기 — 예전엔 404 라 새 호실·첫 달을 앱으로 시작할 수 없었다.
-      // 더 이전 기록이 있으면(한 달을 건너뜀) 그 지침부터의 사용량, 없으면(새 계량기) 이번 지침을 기준값으로(사용량 0).
-      newBill = await this.saveWithoutLastMonth(usage, roomMultiplyMap.get(usage.RoomId) ?? (defaultMulti() as Room));
-    }
-    return newBill;
+    return saved;
   }
 
-  private async saveWithoutLastMonth(usage: UsageDto, multi: Room): Promise<Bill> {
-    const earlier = await this.billsRepo
-      .createQueryBuilder('b')
-      .where('b.room_id = :roomId AND b.charge_month < :month', { roomId: usage.RoomId, month: usage.ChargeMonth })
-      .orderBy('b.charge_month', 'DESC')
-      .getOne();
-    const bill: Partial<Bill> = {
-      waterMeasure: usage.WaterMeasure,
-      waterUsage: earlier ? calculateDifference(earlier.waterMeasure, usage.WaterMeasure, 1) : 0,
-      electricityMeasure: usage.ElectricityMeasure,
-      electricityUsage: earlier ? calculateDifference(earlier.electricityMeasure, usage.ElectricityMeasure, multi.measureMultiply ?? 1) : 0,
-      roomId: usage.RoomId,
-      floorId: usage.FloorId,
-      buildingId: usage.BuildingId,
-      chargeMonth: usage.ChargeMonth,
-    };
-    if (usage.WaterMeterPhoto !== undefined) bill.waterMeterPhoto = usage.WaterMeterPhoto;
-    if (usage.ElectricityMeterPhoto !== undefined) bill.electricityMeterPhoto = usage.ElectricityMeterPhoto;
-    if ((multi.strictWater ?? 0) > 0) bill.waterUsage = multi.strictWater;
-    if ((multi.strictElectricity ?? 0) > 0) bill.electricityUsage = multi.strictElectricity;
-
-    const existing = await this.billsRepo.findOne({ where: { roomId: usage.RoomId, chargeMonth: usage.ChargeMonth } });
-    if (existing) {
-      await this.billsRepo.update({ billId: existing.billId }, bill);
-      return this.findOne(existing.billId);
-    }
-    return this.billsRepo.save(this.billsRepo.create(bill));
+  /**
+   * 계량기마다 그달 앞의 마지막 지침. 한쪽을 못 읽은 달(지침 0)은 건너뛰어 그 앞의 지침을 쓴다.
+   * 앞선 기록이 아예 없는 계량기는 없고, 기록은 있는데 지침이 늘 0 이면 0 이다.
+   */
+  private async lastMeasures(buildingId: number, month: string): Promise<Map<number, { water: number; electricity: number }>> {
+    const rows = await this.billsRepo.query(
+      `SELECT room_id,
+              (array_agg(water_measure ORDER BY charge_month DESC) FILTER (WHERE water_measure > 0))[1] AS water,
+              (array_agg(electricity_measure ORDER BY charge_month DESC) FILTER (WHERE electricity_measure > 0))[1] AS electricity
+       FROM bills WHERE building_id = $1 AND charge_month < $2 GROUP BY room_id`,
+      [buildingId, month],
+    );
+    return new Map(rows.map((r: any) => [Number(r.room_id), { water: parseFloat(r.water) || 0, electricity: parseFloat(r.electricity) || 0 }]));
   }
 
   /**

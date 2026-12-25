@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import 'ui.dart' show keepAll;
 
-void showSnack(BuildContext context, String msg, {bool error = false}) {
+void showSnack(BuildContext context, String msg, {bool error = false, ({String label, VoidCallback run})? action}) {
   final text = keepAll(msg);
   final duration = Duration(seconds: error ? 8 : 4);
   // 아래 창·가운데 창이 떠 있으면 스낵바가 창 뒤에 깔려 안 보인다 — 화면 맨 위에 같은 모양으로 띄운다
@@ -21,6 +21,8 @@ void showSnack(BuildContext context, String msg, {bool error = false}) {
       // 오류는 어느 호실을 고칠지까지 담겨 길다 — 읽을 시간을 주고 직접 닫을 수 있게
       duration: duration,
       showCloseIcon: error,
+      persist: false,
+      action: action == null ? null : SnackBarAction(label: action.label, textColor: BillyColors.onDark, onPressed: action.run),
       // 화면 아래 고정 단추(모두 저장·다음·확정하기)를 가리지 않게 그 위에 띄운다
       margin: const EdgeInsets.fromLTRB(BillySpace.gutter, 0, BillySpace.gutter, 84),
     ),

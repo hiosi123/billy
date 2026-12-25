@@ -6,6 +6,8 @@ import '../services/auth_service.dart';
 import '../screens/auth/login_screen.dart';
 import '../screens/buildings/buildings_screen.dart';
 import '../screens/home/home_screen.dart';
+import '../screens/ledger/ledger_screen.dart';
+import '../screens/ledger/unit_screen.dart';
 import '../screens/settle/settle_screen.dart';
 import '../screens/units/units_screen.dart';
 import '../screens/settings/settings_screen.dart';
@@ -19,7 +21,7 @@ import 'shell.dart';
 
 /// 주소 체계 — 새로고침·뒤로가기·링크가 그대로 동작한다.
 ///   /login · / (건물 목록) · /b/:bid?m=YYYYMM (첫 화면)
-///   그 위에 쌓이는 화면: settle/:month?step=readings|invoice · settings(/units|/plan|/statement|/building|/account)
+///   그 위에 쌓이는 화면: settle/:month?step=electricity|water|invoice · unit/:no?m= · ledger · settings(/units|/plan|/statement|/building|/account)
 final authState = ValueNotifier<bool>(AuthService.isLoggedIn);
 
 /// 로그아웃 — 토큰·건물 상태를 지우고 로그인 화면으로(설정·내 계정 공용).
@@ -72,6 +74,11 @@ final router = GoRouter(
               // 뒤로가기로 나갈 때도 저장 안 한 숫자를 묻는다(검침 ↔ 고지서 이동은 SettleScreen 이 묻는다)
               onExit: (context, _) => confirmLeaveSettle(context),
               builder: (_, s) => SettleScreen(month: s.pathParameters['month']!, step: s.uri.queryParameters['step']),
+            ),
+            GoRoute(path: 'ledger', builder: (_, _) => const LedgerScreen()),
+            GoRoute(
+              path: 'unit/:no',
+              builder: (_, s) => UnitScreen(unitNumber: int.tryParse(s.pathParameters['no']!) ?? 0, month: s.uri.queryParameters['m']),
             ),
             GoRoute(
               path: 'settings',

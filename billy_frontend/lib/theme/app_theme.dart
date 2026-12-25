@@ -24,6 +24,7 @@ class BillyColors {
   static const textSecondary = Color(0xFF4B5563);
   static const textHint = Color(0xFF6B7280);
   static const border = Color(0xFFE3E6EB);
+  static const barMuted = Color(0xFFC3CAD5); // 견줄 달의 막대
   static const scrim = Color(0x8A000000); // 사진 위 글자 띠
   static const photoBackdrop = Color(0xFF000000); // 사진 크게 보기 배경
 }
