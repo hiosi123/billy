@@ -4,6 +4,7 @@ import { computePlan, PlanError } from './engine/engine';
 import { ChargePlanDef, EngineInput, EngineResult, Utility } from './engine/types';
 import { INPUT_LABELS, requiredInputs } from './presets';
 import { planWarnings } from './plan-warnings';
+import { StartReading, startReadingIssues } from './start-readings';
 import { PlansService } from './plans.service';
 import { UnitsService } from './units.service';
 import { InvoiceMonth, invoiceWarnings } from './invoice-warnings';
@@ -202,6 +203,8 @@ export class MonthsService {
     }
     if (readings.entered === 0) issues.push({ level: 'error', message: '이번 달 검침이 하나도 없습니다. 검침부터 입력해주세요' });
 
+    issues.push(...startReadingIssues(plan, await this.startReadings(buildingId, month)));
+
     // 사용량 검산(호실 합계 vs 고지서 사용량)
     issues.push(...(await this.usageChecks(buildingId, month, plan, input)));
 
@@ -306,6 +309,23 @@ export class MonthsService {
       electricity: side('electricity'),
       water: side('water'),
     };
+  }
+
+  /** 그달 지침이 들어온 계량기(고정 사용량 제외)마다, 앞선 지침이 없어 사용량이 0 인지. */
+  private async startReadings(buildingId: number, month: string): Promise<StartReading[]> {
+    const rows = await this.dataSource.query(
+      `SELECT COALESCE(NULLIF(r.measure_machine, ''), r.room_name) AS label, r.strict_water, r.strict_electricity,
+              b.water_measure, b.water_usage, b.electricity_measure, b.electricity_usage,
+              EXISTS (SELECT 1 FROM bills p WHERE p.room_id = b.room_id AND p.building_id = b.building_id AND p.charge_month < $2) AS has_past
+       FROM bills b JOIN rooms r ON r.room_id = b.room_id
+       WHERE b.building_id = $1 AND b.charge_month = $2 ORDER BY r.room_id`,
+      [buildingId, month],
+    );
+    return (['electricity', 'water'] as const).flatMap((utility) =>
+      rows
+        .filter((r: any) => num(r[`${utility}_measure`]) > 0 && num(r[`strict_${utility}`]) <= 0)
+        .map((r: any) => ({ label: String(r.label), utility, starting: !r.has_past && num(r[`${utility}_usage`]) === 0 })),
+    );
   }
 
   /** 호실 사용량 합이 고지서 사용량보다 터무니없이 크면 오류 — 지난달보다 크게 늘어난 호실을 짚는다. */

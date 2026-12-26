@@ -19,7 +19,7 @@ import { CreateBillDto } from './dto/create-bill.dto';
 import { UsageDto } from './dto/usage.dto';
 import { CalculateBillDto } from './dto/calculate-bill.dto';
 import { ExcelBillDto } from './dto/excel-bill.dto';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { JwtAuthGuard, ViewerAllowed } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../access/admin.guard';
 import { AccessService } from '../access/access.service';
 import { PhotoUrlService } from '../upload/photo-url.service';
@@ -88,6 +88,7 @@ export class BillsController {
     return this.billsService.calculate(req);
   }
 
+  @ViewerAllowed()
   @Post('excel')
   async makeExcel(@Body() bills: ExcelBillDto[], @Res() res: Response, @CurrentUser() user: AuthUser) {
     if (!Array.isArray(bills) || bills.length === 0) throw new BadRequestException('생성할 청구 데이터가 없습니다');
