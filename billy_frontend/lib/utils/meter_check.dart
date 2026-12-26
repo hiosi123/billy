@@ -14,6 +14,15 @@ double? suggestDecimalFix(double? reading, double? lastReading) {
   return null;
 }
 
+/// 잘못 적힌 듯한 지침을 되짚은 값 — 소수점이 빠졌거나, 맨 앞자리를 안 적었거나(지난달 112,643.9 인데 14,765.4 → 114,765.4).
+double? suggestReadingFix(double? reading, double? lastReading) {
+  final decimal = suggestDecimalFix(reading, lastReading);
+  if (decimal != null || reading == null || lastReading == null || lastReading < 100 || reading <= 0 || reading >= lastReading) return decimal;
+  final place = _pow10(reading < 1 ? 0 : reading.floor().toString().length);
+  final fixed = double.parse(((lastReading / place).floor() * place + reading).toStringAsFixed(3));
+  return place <= lastReading && fixed >= lastReading && fixed <= lastReading * 1.5 ? fixed : null;
+}
+
 /// 입력칸에 넣을 지침 문자열 — 소수 셋째 자리까지, 뒤의 0 은 뺀다(12073.7 · 7430.86 · 37001).
 String plainReading(double v) => v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 

@@ -87,7 +87,7 @@ class _LedgerScreenState extends State<LedgerScreen> {
                           if (!isWide(context)) const SizedBox(height: BillySpace.lg),
                         ] else
                           // 한 번도 안 적었으면 전부 '기한 지남'으로 보인다 — 사실이 아닐 수 있으니 말하지 않는다
-                          Text(keepAll('달을 열어 「받음」을 누르면, 못 받은 돈을 여기에 호실별로 모아 보여 드립니다.'),
+                          Text(keepAll('달을 열어 「입금 확인」을 누르면, 못 받은 돈을 여기에 호실별로 모아 보여 드립니다.'),
                               style: BillyText.body.copyWith(color: BillyColors.textSecondary)),
                       ]),
                       leadWidth: tracking ? 500 : 360,

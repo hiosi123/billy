@@ -290,7 +290,10 @@ class SplitPage extends StatelessWidget {
   final String? label;
   final Future<void> Function()? onPressed;
   final Future<void> Function()? onRefresh;
-  const SplitPage({super.key, required this.lead, required this.body, this.leadWidth = 360, this.label, this.onPressed, this.onRefresh});
+
+  /// 넓은 창에서 단추를 [body] 가 스스로 놓는다(폰에서는 그대로 화면 아래).
+  final bool actionInBody;
+  const SplitPage({super.key, required this.lead, required this.body, this.leadWidth = 360, this.label, this.onPressed, this.onRefresh, this.actionInBody = false});
 
   Widget _refresh(Widget child) => onRefresh == null ? child : RefreshIndicator(onRefresh: onRefresh!, child: child);
 
@@ -317,7 +320,7 @@ class SplitPage extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(side, BillySpace.xxl, 0, BillySpace.xxxl),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             lead,
-            if (label != null) ...[
+            if (label != null && !actionInBody) ...[
               const SizedBox(height: BillySpace.xxl),
               AsyncButton(label: label!, onPressed: onPressed),
             ],

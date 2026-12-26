@@ -122,7 +122,7 @@ class _ReviewViewState extends State<ReviewView> {
           BigTotal(
             amount: pv.due,
             caption: [
-              if (last != null) '지난달보다 ${moreOrLess(pv.due - last)}',
+              if (last != null) comparedToLast(pv.due - last),
               if (last != null) odd > 0 ? '$odd곳이 지난달과 많이 다릅니다. 확정하기 전에 봐 주세요' : '지난달과 많이 다른 곳은 없습니다',
               if (widget.legacyTotal != null) '예전 앱에 저장한 합계 ${wonText(widget.legacyTotal!)}',
               if (pv.issuedCount > 0) '이미 확정한 달입니다',
@@ -177,8 +177,11 @@ class BillChange {
   }
 }
 
-/// '91,000원 더' · '3,000원 덜' · '그대로'
+/// '91,000원 많음' · '3,000원 적음' · '그대로'
 String moreOrLess(double d) => d.round() == 0 ? '그대로' : '${wonText(d.abs())} ${d > 0 ? '많음' : '적음'}';
+
+/// 지난달과 견준 한마디 — '지난달보다 3,000원 많음' · '지난달과 같음'
+String comparedToLast(double d) => d.round() == 0 ? '지난달과 같음' : '지난달보다 ${moreOrLess(d)}';
 
 /// 확정 전 호실 한 줄 — 지난달과의 차이와 까닭. 펼치면 항목별 금액.
 class UnitBillCard extends StatelessWidget {
@@ -205,7 +208,7 @@ class UnitBillCard extends StatelessWidget {
           subtitle: change == null
               ? null
               : Text(
-                  keepAll('지난달보다 ${moreOrLess(change.amount)}${change.big && cause != null ? ' (${cause.$1} ${moreOrLess(cause.$2)})' : ''}'),
+                  keepAll('${comparedToLast(change.amount)}${change.big && cause != null ? ' (${cause.$1} ${moreOrLess(cause.$2)})' : ''}'),
                   style: BillyText.caption.copyWith(color: change.big ? BillyColors.warning : BillyColors.textSecondary)),
           children: [BillLines(bill)],
         ),

@@ -1,3 +1,4 @@
+import 'dart:ui' show Rect;
 import '../utils/format.dart';
 
 /// 사진 읽기 요청 하나. 어떤 사진을 올려도 답은 같은 모양이다(서버 read-answer.ts 의 ReadAnswer).
@@ -73,7 +74,8 @@ class Leftover {
 class InvoiceRead {
   final Map<String, num> values;
   final List<int> photos;
-  const InvoiceRead(this.values, this.photos);
+  final Map<String, (int, Rect)> areas; // 칸 키 → 사진 번호와 적힌 자리
+  const InvoiceRead(this.values, this.photos, [this.areas = const {}]);
 
   factory InvoiceRead.fromJson(Map<String, dynamic> j) => InvoiceRead(
         {
@@ -81,6 +83,10 @@ class InvoiceRead {
             if (e.value is num) e.key: e.value as num,
         },
         [for (final n in _list(j['photos'])) (n as num).toInt()],
+        {
+          for (final e in _map(j['areas']).entries)
+            if (_box(_map(e.value)['box']) case final box?) e.key: ((_map(e.value)['photo'] as num).toInt(), box),
+        },
       );
 }
 
@@ -90,7 +96,8 @@ class MeterRead {
   final double value;
   final bool unsure;
   final int? photo;
-  const MeterRead({required this.meterId, required this.type, required this.value, this.unsure = false, this.photo});
+  final Rect? box; // 사진에서 적힌 자리(0~1 비율)
+  const MeterRead({required this.meterId, required this.type, required this.value, this.unsure = false, this.photo, this.box});
 
   factory MeterRead.fromJson(Map<String, dynamic> j) => MeterRead(
         meterId: (j['meterId'] as num).toInt(),
@@ -98,7 +105,13 @@ class MeterRead {
         value: (j['value'] as num).toDouble(),
         unsure: j['unsure'] == true,
         photo: (j['photo'] as num?)?.toInt(),
+        box: _box(j['box']),
       );
+}
+
+Rect? _box(Object? v) {
+  final n = [for (final x in _list(v)) if (x is num) x.toDouble()];
+  return n.length == 4 ? Rect.fromLTWH(n[0], n[1], n[2], n[3]) : null;
 }
 
 Map<String, dynamic> _map(Object? v) => v is Map ? Map<String, dynamic>.from(v) : const {};

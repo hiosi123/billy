@@ -15,6 +15,22 @@ const meters: MeterInfo[] = [
 const check = (readings: object[]) => checkAnswer(parseAnswer({ readings }, meters, 1), meters);
 
 describe('사진에서 읽은 답', () => {
+  it('값이 적힌 자리를 받고, 틀린 자리는 답을 물리지 않고 버린다', () => {
+    const a = parseAnswer(
+      {
+        readings: [
+          { meterId: 1, type: 'electricity', value: 7628.71, photo: 1, box: [0.2, 0.2, 0.3, 0.05] },
+          { meterId: 1, type: 'water', value: 6494, photo: 1, box: [0.9, 0.2, 0.3, 0.05] },
+        ],
+        invoices: { water: { values: { W_TOTAL: 10 }, areas: { W_TOTAL: { photo: 1, box: [0, 0, 1, 1] }, W_SEWER: { photo: 2, box: [0, 0, 1, 1] }, x: 1 } } },
+      },
+      meters,
+      1,
+    );
+    expect(a.readings.map((r) => r.box)).toEqual([[0.2, 0.2, 0.3, 0.05], null]);
+    expect(a.invoices.water!.areas).toEqual({ W_TOTAL: { photo: 1, box: [0, 0, 1, 1] } });
+  });
+
   it('검침표대로 읽었으면 통과', () => {
     const c = check([
       { meterId: 1, type: 'electricity', value: 7628.71, before: 7502.16 },

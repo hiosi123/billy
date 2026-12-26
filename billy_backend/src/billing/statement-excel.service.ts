@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { DataSource } from 'typeorm';
-import { ExcelService } from '../bills/excel.service';
+import { ExcelService, LegacySheetRow } from '../bills/excel.service';
 import { EngineGroupTotal, EngineLine } from './engine/types';
 import { MonthsService } from './months.service';
 import { LEGACY_STATEMENT_SETTINGS, SettingsService } from './settings.service';
@@ -26,9 +26,10 @@ export class StatementExcelService {
     const settings = await this.settings.get(buildingId);
     const legacy = statements.every((s) => isLegacyCompatible(s.lines, s.groups));
     const unit = settings.truncateUnit ?? 10;
+    const meters = legacy ? await this.meterCells(buildingId, month, statements) : new Map<number, LegacySheetRow['meters']>();
     const { buffer } = legacy
       ? await this.excel.renderLegacyTemplate(
-          statements.map((s) => toLegacyRow(s, settings.lateFeeRate ?? 0.02, unit)),
+          statements.map((s) => ({ ...toLegacyRow(s, settings.lateFeeRate ?? 0.02, unit), meters: meters.get(s.unitNumber) })),
           {
             managerTitle: settings.managerTitle ?? '',
             payPlace: settings.payPlace ?? '',
@@ -40,6 +41,28 @@ export class StatementExcelService {
         )
       : await this.generic(buildingId, month, statements, settings);
     return { buffer, filename: `billy_${month}.xlsx` };
+  }
+
+  /** 호실별 검침현황. 사용량은 확정 때 값이고, 지침은 확정 뒤에 고쳐져 사용량과 안 맞으면 비운다. */
+  private async meterCells(buildingId: number, month: string, statements: StatementView[]): Promise<Map<number, LegacySheetRow['meters']>> {
+    const rows: any[] = await this.dataSource.query(
+      `SELECT u.unit_number, b.electricity_measure, b.electricity_usage, b.water_measure, b.water_usage,
+              (SELECT p.electricity_measure FROM bills p WHERE p.room_id = b.room_id AND p.charge_month < $2 AND p.electricity_measure > 0
+               ORDER BY p.charge_month DESC LIMIT 1) AS electricity_before,
+              (SELECT p.water_measure FROM bills p WHERE p.room_id = b.room_id AND p.charge_month < $2 AND p.water_measure > 0
+               ORDER BY p.charge_month DESC LIMIT 1) AS water_before
+       FROM bills b JOIN unit_meters um ON um.room_id = b.room_id JOIN units u ON u.unit_id = um.unit_id
+       WHERE b.building_id = $1 AND b.charge_month = $2 ORDER BY b.room_id`,
+      [buildingId, month],
+    );
+    const cells = (s: StatementView, type: 'electricity' | 'water') => {
+      const mine = rows.filter((r) => Number(r.unit_number) === s.unitNumber);
+      const usage = Number(s.usage?.[type] ?? 0);
+      const same = Math.abs(mine.reduce((sum, r) => sum + Number(r[`${type}_usage`]), 0) - usage) < 0.01;
+      const read = same ? mine.filter((r) => Number(r[`${type}_measure`]) > 0 && r[`${type}_before`] !== null) : [];
+      return { now: read.map((r) => Number(r[`${type}_measure`])), before: read.map((r) => Number(r[`${type}_before`])), usage };
+    };
+    return new Map(statements.map((s) => [s.unitNumber, { electricity: cells(s, 'electricity'), water: cells(s, 'water') }]));
   }
 
   /** 항목을 바꾼 건물용 명세서 — 호실마다 시트(묶음별 항목·소계·합계·납부 안내) + 전체 요약. */

@@ -61,13 +61,17 @@ class MonthStatements {
   final int paidCount;
   final double paidAmount;
   final String? issuedAt;
-  const MonthStatements({required this.count, required this.total, required this.paidCount, required this.paidAmount, this.issuedAt});
+
+  /// 확정한 뒤에 지침이나 고지서 금액을 다시 저장했다.
+  final bool savedSinceIssue;
+  const MonthStatements({required this.count, required this.total, required this.paidCount, required this.paidAmount, this.issuedAt, this.savedSinceIssue = false});
   factory MonthStatements.fromJson(Map<String, dynamic> j) => MonthStatements(
         count: toInt(j['count']),
         total: toDouble(j['total']),
         paidCount: toInt(j['paidCount']),
         paidAmount: toDouble(j['paidAmount']),
         issuedAt: j['issuedAt']?.toString(),
+        savedSinceIssue: j['savedSinceIssue'] == true,
       );
 }
 

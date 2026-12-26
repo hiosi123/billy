@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import '../../models/read_draft.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
+import '../../utils/meter_check.dart';
+import '../../widgets/common.dart' show AsyncButton;
+import '../../widgets/photo_crop.dart';
 import '../../widgets/ui.dart';
 
 /// 결과 — 의심되는 칸만 펼쳐 보이고 나머지는 접어 둔다. 저장은 이 단추를 눌러야만 된다.
@@ -31,6 +34,7 @@ class _ReadResultViewState extends State<ReadResultView> {
       // 넓은 창에서는 사진을 크게 띄워 두고 숫자와 나란히 견준다
       leadWidth: 520,
       label: '확인하고 저장',
+      actionInBody: true,
       onPressed: widget.onSave,
       lead: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(keepAll(check == 0 ? '다 읽었습니다' : '$check곳만 확인해 주세요'), style: BillyText.display),
@@ -52,6 +56,11 @@ class _ReadResultViewState extends State<ReadResultView> {
             child: Text(keepAll(n), style: BillyText.body.copyWith(color: BillyColors.warning)),
           ),
         for (final v in d.toCheck) _ValueRow(v, highlight: true, onPhoto: show),
+        // 넓은 창의 저장 단추 — 숫자를 다 본 눈길이 멈추는 곳
+        if (wide) ...[
+          const SizedBox(height: BillySpace.lg),
+          AsyncButton(label: '확인하고 저장', onPressed: widget.onSave),
+        ],
         if (check > 0) const SizedBox(height: BillySpace.lg),
         for (final (name, all) in d.groups)
           if (all.where((v) => !d.toCheck.contains(v)).toList() case final ok when ok.isNotEmpty) ...[
@@ -176,6 +185,7 @@ class _ValueRow extends StatelessWidget {
           builder: (context, _, field) {
             final remarks = value.remarks;
             final usage = value.usage;
+            final fix = value.doubtful ? suggestReadingFix(value.value, value.last) : null;
             return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(
@@ -190,6 +200,19 @@ class _ValueRow extends StatelessWidget {
                 // 큰 글씨에서도 45,469.7 이 잘리지 않게 글씨와 함께 넓힌다
                 SizedBox(width: MediaQuery.textScalerOf(context).scale(value.meter ? 132 : 168), child: field),
               ]),
+              if (highlight && value.box != null && value.photoUrl != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: BillySpace.sm),
+                  child: PhotoCrop(url: value.photoUrl!, box: value.box!, label: '${value.label} 사진 크게 보기', onTap: () => showPhotos(context, [value.photoUrl!])),
+                ),
+              if (fix != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: BillySpace.sm),
+                    child: OutlinedButton(onPressed: () => value.ctl.text = num2(fix), child: Text('${num2(fix)}(으)로 고치기')),
+                  ),
+                ),
               if (remarks.isNotEmpty)
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(
@@ -198,7 +221,7 @@ class _ValueRow extends StatelessWidget {
                       child: Text(keepAll(remarks.join('\n')), style: BillyText.caption.copyWith(color: BillyColors.warning)),
                     ),
                   ),
-                  if (value.photoUrl != null && onPhoto != null) TextButton(onPressed: () => onPhoto!(value.photoUrl!), child: const Text('사진')),
+                  if (value.photoUrl != null && onPhoto != null && !(highlight && value.box != null)) TextButton(onPressed: () => onPhoto!(value.photoUrl!), child: const Text('사진')),
                 ]),
             ]);
           },

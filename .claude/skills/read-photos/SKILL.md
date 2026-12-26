@@ -22,17 +22,19 @@ description: 빌리에 올라온 고지서·손글씨 검침표·계량기 사�
 ```json
 {
   "invoices": {
-    "water": { "values": { "W_TOTAL": 1033360 }, "evidence": { "base": 3400 }, "photos": [3] },
+    "water": { "values": { "W_TOTAL": 1033360 }, "evidence": { "base": 3400 }, "photos": [3],
+               "areas": { "W_TOTAL": { "photo": 3, "box": [0.62, 0.74, 0.11, 0.015] } } },
     "electricity": null
   },
   "readings": [
-    { "meterId": 12, "type": "electricity", "value": 7628.71, "before": 7502.16, "photo": 1, "unsure": false, "note": null }
+    { "meterId": 12, "type": "electricity", "value": 7628.71, "before": 7502.16, "photo": 1, "box": [0.44, 0.21, 0.2, 0.03], "unsure": false, "note": null }
   ],
   "leftovers": [{ "label": "지하", "value": 5014.57, "note": "빌리에 없는 계량기" }]
 }
 ```
 사진에 없는 부분은 `null` 이나 `[]`. 숫자는 쉼표 없이 숫자로. 못 읽은 값은 지어내지 않는다.
 `photos` · `photo` 는 그 값을 읽은 사진 번호다(`photo_3.jpg` 면 3).
+`box` 는 그 값이 적힌 자리다 — 바로 선 사진에서 `[왼쪽, 위, 너비, 높이]` 를 사진 크기의 비율(0~1)로. 사람이 그 칸만 크게 보고 확인하는 데 쓴다. 모든 지침과 고지서 `values` 칸(`areas`)에 적고, 숫자가 다 들어오게 조금 넉넉히 잡는다. 어디인지 모르겠으면 뺀다(틀린 자리보다 낫다).
 
 ## 고지서
 요청의 `invoiceFields` 에 칸마다 어디에서 읽는지 적혀 있다. `values` 는 정산에 쓰는 값, `evidence` 는 검산용이다. 고지서에 없는 칸은 null.
